@@ -37,8 +37,9 @@ Riquadro in Oggi: per sleep score, HRV, battito a riposo (invertito), sonno prof
 mediana delle ultime 7 notti divisa per la mediana dei 60 giorni prima dell'operazione (100 % = come prima;
 verde ≥ 97 %, giallo ≥ 85 %, rosso sotto). Più il dolore medio dei check-in. La data si inserisce dall'app.
 Sopra il contagiri c'è sempre la notte a cui si riferisce (in giallo se non è ancora quella appena passata).
-Caselle "Ieri e stanotte" nel check-in (fisio, antidolorifico, alcol, caffè dopo le 15, cena tardi, finestra aperta, ufficio, tè):
+Caselle "Ieri e stanotte" nel check-in (fisio, antidolorifico, alcol, caffè dopo le 15, cena tardi, finestra aperta, ufficio, tè, fuori casa):
 ognuna entra nell'analisi come fattore (notti con contro notti senza).
+"Fuori casa" in più toglie dai calcoli l'aria della camera di quella notte (sonno e HRV restano): la camera vuota non è la tua notte.
 
 ## Contesto: dolore, ora ideale, meteo, calendario, corpo
 

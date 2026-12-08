@@ -176,6 +176,17 @@ test('nAssemble_: le schede nuove arrivano all\'app', () => {
   assert.strictEqual(D.calendar['2026-11-20'].fisio, true); assert.strictEqual(D.weather['2026-11-21'].dp, -3.1); assert.strictEqual(D.bedWindow, null);
 });
 
+test('fuori casa: la notte resta, l\'aria della camera no', () => {
+  const sb = [['timestamp', 'temp_c', 'rh_pct', 'co2_ppm', 'battery']];
+  for (let i = 0; i < 6 * 24 * 3; i++) { const t = new Date(Date.UTC(2026, 0, 1, 0, 0) + i * 600000).toISOString().slice(0, 16).replace('T', ' '); sb.push([t, 18, 50, 410, 100]); }
+  const D = nAssemble_({ sb: sb, Garmin: [['date']], Renpho: [['date']],
+    Umore: [N_MOOD_HEADER, ['2026-01-02', '09:00', '', '', '', 'A Londra', 'via']] }, '2026-01-03 12:00', {});
+  const a = D.nights.find(n => n.date === '2026-01-02'), b = D.nights.find(n => n.date === '2026-01-03');
+  assert(a && a.away && a.air === null, 'notte fuori: ' + JSON.stringify(a));
+  assert(!D.nightSeries['2026-01-02'], 'curva tolta');
+  assert(b && b.air && !b.away, 'notte a casa intatta');
+});
+
 test('lavori del pianificatore: funzioni esistenti', () => {
   E_JOBS.concat(E_MIGRATIONS).forEach(j => { assert.strictEqual(typeof global[j.fn], 'function', j.fn); if (j.until) assert.strictEqual(typeof global[j.until], 'function', j.until); });
 });

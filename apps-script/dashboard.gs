@@ -46,11 +46,21 @@ function nAssemble_(S, now, settings) {
   const out = nBuild_(S.sb || [], S.Garmin || [], S.Renpho || [], now);
   out.activities = nActivities_(S.Attivita || []);
   out.mood = nMood_(S[N_MOOD_TAB] || []);
+  nAway_(out);
   out.settings = settings || {};
   out.calendar = nCal_(S.Calendario || []);
   out.weather = nMeteo_(S.Meteo || []);
   out.bedWindow = nBedWindow_(out.nights);
   return out;
+}
+
+/** Notti con la casella "Fuori casa" (via): l'aria della camera non è la tua notte, quindi non entra nei calcoli. */
+function nAway_(out) {
+  const away = {};
+  (out.mood || []).forEach(m => { if ((m.tags || []).indexOf('via') >= 0) away[m.date] = true; });
+  (out.nights || []).forEach(n => { if (away[n.date]) { n.away = true; n.air = null; } });
+  if (out.nightSeries) Object.keys(away).forEach(d => { delete out.nightSeries[d]; });
+  out.nights = (out.nights || []).filter(n => n.score !== undefined || n.air || n.away);
 }
 
 /** Scheda Calendario -> { 'yyyy-MM-dd': { fisio, sera, last, n } } (giorno dell'impegno). */
@@ -108,7 +118,7 @@ function nBedWindow_(nights) {
 
 const N_MOOD_TAB = 'Umore';
 const N_MOOD_HEADER = ['date', 'time', 'energy', 'mood', 'pain', 'note', 'tags'];
-const N_TAGS = ['fisio', 'antidolorifico', 'alcol', 'caffe', 'cena', 'finestra', 'ufficio', 'te'];   // caselle del check-in (ieri e stanotte)
+const N_TAGS = ['fisio', 'antidolorifico', 'alcol', 'caffe', 'cena', 'finestra', 'ufficio', 'te', 'via'];   // caselle del check-in (ieri e stanotte)
 const N_EXPS = ['temp', 'co2', 'bed', 'caffe'];
 const N_FEATURES = ['recovery', 'tonight'];   // parti dell'app che si possono nascondere   // esperimenti di 7 notti che l'app sa misurare
 

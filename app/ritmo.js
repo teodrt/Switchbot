@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   // Versione: data della release (aggiornarla a ogni modifica) e commit da cui jsDelivr ha servito il file.
-  const RELEASE = '28 nov 2026 · v5.9.1';
+  const RELEASE = '8 dic 2026 · v5.9.2';
   const SRC = (document.currentScript && document.currentScript.src) || '';
   const REF = (SRC.match(/@([0-9a-f]{7,40}|main)\//) || [])[1] || 'locale';
   const FONTS = 'https://fonts.googleapis.com/css2?family=Saira:ital,wght@1,600;1,700;1,800&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap';
@@ -66,7 +66,8 @@
     ['cena', 'Cena tardi', 'cena tardi', 'dopo una cena tardi', 'dopo una cena presto', 'Dopo una cena tardi'],
     ['finestra', 'Finestra aperta', 'finestra aperta di notte', 'con la finestra aperta', 'con la finestra chiusa', 'Con la finestra aperta'],
     ['ufficio', 'Ufficio', 'giornata in ufficio il giorno prima', 'dopo una giornata in ufficio', 'dopo una giornata a casa', 'Dopo una giornata in ufficio'],
-    ['te', 'Tè', 'tè il giorno prima', 'dopo il tè', 'senza tè', 'Dopo aver bevuto tè']];
+    ['te', 'Tè', 'tè il giorno prima', 'dopo il tè', 'senza tè', 'Dopo aver bevuto tè'],
+    ['via', 'Fuori casa', 'notte fuori casa', 'dormendo fuori casa', 'dormendo a casa', 'Dormendo fuori casa']];
   const tagName = k => (TAGS.find(t => t[0] === k) || [k, k])[1];
   const absToDate = m => new Date(m * 60000);
   const reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
