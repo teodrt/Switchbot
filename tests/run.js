@@ -180,5 +180,42 @@ test('lavori del pianificatore: funzioni esistenti', () => {
   E_JOBS.concat(E_MIGRATIONS).forEach(j => { assert.strictEqual(typeof global[j.fn], 'function', j.fn); if (j.until) assert.strictEqual(typeof global[j.until], 'function', j.until); });
 });
 
+// formatDate vero nel fuso indicato (Intl), per le prove che dipendono dall'ora di Madrid.
+const tzFormat = (d, tz, f) => {
+  const p = {}; new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(d).forEach(x => { p[x.type] = x.value; });
+  return f.replace('yyyy', p.year).replace('MM', p.month).replace('dd', p.day).replace('HH', p.hour).replace('mm', p.minute);
+};
+
+test('notte scorsa: 23-7 nel fuso di Madrid, cambia alle 7, giusta a cambio di mese, anno e ora legale', () => {
+  const saved = global.Utilities.formatDate; global.Utilities.formatDate = tzFormat;
+  try {
+    const at = iso => { const w = eNightFor_(new Date(iso)); return w.start + '/' + w.end; };
+    assert.strictEqual(at('2026-12-08T06:59:00+01:00'), '2026-12-06/2026-12-07');
+    assert.strictEqual(at('2026-12-08T07:00:00+01:00'), '2026-12-07/2026-12-08');
+    assert.strictEqual(at('2026-12-08T07:05:00+01:00'), '2026-12-07/2026-12-08');
+    assert.strictEqual(at('2026-12-08T23:30:00+01:00'), '2026-12-07/2026-12-08');
+    assert.strictEqual(at('2026-12-08T06:05:00Z'), '2026-12-07/2026-12-08', '06:05 UTC sono le 07:05 a Madrid');
+    assert.strictEqual(at('2026-12-01T06:59:00+01:00'), '2026-11-29/2026-11-30');
+    assert.strictEqual(at('2027-01-01T07:05:00+01:00'), '2026-12-31/2027-01-01');
+    assert.strictEqual(at('2027-03-28T07:05:00+02:00'), '2027-03-27/2027-03-28');
+    assert.strictEqual(testNotteScorsa().length, 8);
+  } finally { global.Utilities.formatDate = saved; }
+});
+
+test('numeri della notte: celle vuote scartate, picco con l\'ora, minuti dall\'intervallo delle letture', () => {
+  const x = eNightNumbers_([['2026-12-07 23:00', 20, 50, 800], ['2026-12-08 00:00', 20.4, 52, 1500], ['2026-12-08 01:00', 19.8, 54, 1100]]);
+  assert.deepStrictEqual([x.n, x.co2Min, x.co2Max, x.peakAt, x.over1000, x.over1400, x.tAvg, x.rhAvg], [3, 800, 1500, '00:00', 60, 30, 20.1, 52]);
+  assert.strictEqual(eNightNumbers_([]).n, 0);
+  const log = [['timestamp', 'temp_c', 'rh_pct', 'co2_ppm'], ['2026-12-07 23:30', 19, 50, ''], ['2026-12-07 23:40', '', 50, 700], ['2026-12-07 23:50', 19, 50, 650]];
+  const saved = global.Utilities.formatDate; global.Utilities.formatDate = tzFormat;
+  const ss = { getSheets: () => [{ getLastRow: () => log.length, getRange: (r, c, n) => ({ getValues: () => log.slice(r - 1, r - 1 + n) }) }] };
+  try {
+    const realNow = Date.now; Date.now = () => Date.parse('2026-12-08T07:25:00+01:00');
+    try { assert.deepStrictEqual(eAirRows_(ss, 40).map(r => r[3]), [650], 'CO2 o temperatura vuote non diventano 0'); }
+    finally { Date.now = realNow; }
+  } finally { global.Utilities.formatDate = saved; }
+});
+
 if (failed) { console.log('\n' + failed + ' controlli falliti'); process.exit(1); }
 console.log('\nTutti i controlli passati');
