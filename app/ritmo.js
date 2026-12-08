@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   // Versione: data della release (aggiornarla a ogni modifica) e commit da cui jsDelivr ha servito il file.
-  const RELEASE = '8 dic 2026 · v5.10';
+  const RELEASE = '8 dic 2026 · v5.10.1';
   const SRC = (document.currentScript && document.currentScript.src) || '';
   const REF = (SRC.match(/@([0-9a-f]{7,40}|main)\//) || [])[1] || 'locale';
   const FONTS = 'https://fonts.googleapis.com/css2?family=Saira:ital,wght@1,600;1,700;1,800&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap';
@@ -793,7 +793,7 @@
   // Sì -> casella "Fuori casa" nel check-in di quel giorno; No -> APP_SETTINGS.home e la notte torna a contare.
   const awayCard = () => {
     const tagged = d => { const m = MOOD.find(x => x.date === d); return !!(m && (m.tags || []).indexOf('via') >= 0); };
-    const n = nights.filter(x => x.away_auto && x.date > addDays(today, -14) && !tagged(x.date) && (SETTINGS.home || []).indexOf(x.date) < 0).pop();
+    const n = nights.filter(x => x.away_auto && x.date > addDays(today, -56) && !tagged(x.date) && (SETTINGS.home || []).indexOf(x.date) < 0).pop();
     if (!n) return null;
     const c = h('section', 'card'); paint(c, 'casa');
     c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Eri fuori casa?</span></div>
