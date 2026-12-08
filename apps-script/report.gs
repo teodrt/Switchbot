@@ -82,8 +82,27 @@ function wkBuild_(D, today) {
   const getters = { score: n => n.score, sleep_h: n => n.sleep_h, bed: n => bed(n.bed_start), hrv: n => n.hrv, rhr: n => n.rhr, bb: n => n.bb_wake, stress: n => n.stress, steps: n => n.steps };
   const moves = M.filter(m => isNum(m.delta) && m.better !== 0 && getters[m.k]).map(m => { const s = sd(getters[m.k]); return s ? Object.assign({ z: m.delta / s }, m) : null; })
     .filter(m => m && Math.abs(m.z) >= 0.5).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 3);
+  // Contesto: cosa è stato diverso dal solito (check-in e notti fuori casa), contro la media delle 4 settimane prima.
+  const realCi = mood.filter(m => isNum(m.energy) || isNum(m.mood) || (m.tags || []).some(t => t !== 'via')).length;   // check-in veri, non solo note di viaggio
+  const tagN = (list, t) => list.filter(m => (m.tags || []).indexOf(t) >= 0).length;
+  const context = [['ufficio', 'giorni in ufficio'], ['via', 'notti fuori casa'], ['fisio', 'sedute di fisio'], ['antidolorifico', 'giorni con antidolorifico'],
+    ['alcol', 'sere con alcol'], ['caffe', 'caffè dopo le 15']].map(x => {
+    const n = x[0] === 'via' ? cur.filter(v => v.away).length : tagN(mood, x[0]);
+    const was = x[0] === 'via' ? prev.filter(v => v.away).length / 4 : moodPrev.length ? tagN(moodPrev, x[0]) / 4 : null;
+    return { t: x[0], label: x[1], n: n, was: was };
+  }).filter(x => (x.t === 'via' || realCi >= 3) && (x.n > 0 || (isNum(x.was) && x.was >= 0.5)));   // con meno di 3 check-in uno 0 non vuol dire niente
+  // Un consiglio solo: il primo problema che i dati mostrano, in quest'ordine.
+  const f1 = v => (Math.round(v * 10) / 10).toFixed(1).replace('.', ','), mk = k => M.find(m => m.k === k);
+  const office = tagN(mood, 'ufficio'), hrvM = mk('hrv'), hrvMove = moves.find(m => m.k === 'hrv'), bedM = mk('bed'), tempM = mk('temp');
+  let advice;
+  if (co2High >= 2) advice = { t: 'Più aria in camera di notte', why: co2High + ' notti con la CO2 sopra 1000 ppm per più di un\'ora. Socchiudi un po\' di più la finestra o lascia aperta la porta.' };
+  else if (isNum(tempM.now) && tempM.now > 20.5) advice = { t: 'Camera più fresca', why: 'Di notte la camera è stata in media a ' + f1(tempM.now) + ' °C. Sotto i 20 °C di solito il sonno profondo aumenta: abbassa il riscaldamento la sera.' };
+  else if (isNum(bedM.delta) && bedM.delta >= 30) advice = { t: 'Torna al tuo orario', why: 'Ti sei addormentato in media ' + Math.round(bedM.delta) + ' minuti più tardi delle 4 settimane prima.' + (D.bedWindow ? ' La finestra delle tue notti migliori è ' + D.bedWindow.from + '-' + D.bedWindow.to + '.' : '') };
+  else if (hrvMove && hrvMove.delta < 0) advice = { t: 'Recupero sotto il solito', why: 'HRV media ' + Math.round(hrvM.now) + ' ms contro ' + Math.round(hrvM.was) + ' nelle 4 settimane prima.' + (office >= 2 ? ' Con ' + office + ' giorni in ufficio: nelle sere dopo, a letto presto e cena leggera.' : ' Sere tranquille e orario regolare aiutano a risalire.') };
+  else if (isNum(feel.pain) && isNum(feel.painWas) && feel.pain - feel.painWas >= 1) advice = { t: 'Il dolore è salito', why: 'Media ' + f1(feel.pain) + '/10 contro ' + f1(feel.painWas) + ' prima. Segnalalo alla prossima fisio.' };
+  else advice = { t: 'Continua così', why: 'Nessun segnale da correggere questa settimana: tieni le abitudini di adesso.' };
   const dl = n => { const d = fd(n); return +d.slice(8, 10) + ' ' + WK_MESI[+d.slice(5, 7) - 1]; };
-  return { label: dl(start) + ' - ' + dl(end), start: fd(start), end: fd(end), nights: cur.length, metrics: M, best: best, worst: worst,
+  return { context: context, advice: advice, label: dl(start) + ' - ' + dl(end), start: fd(start), end: fd(end), nights: cur.length, metrics: M, best: best, worst: worst,
     co2High: co2High, airNights: cur.filter(n => n.air).length, sport: sport, weight: weight, feel: feel, moves: moves };
 }
 
@@ -113,7 +132,10 @@ function wkHtml_(w, url) {
     '<div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.75">Ritmo · settimana</div>' +
     '<div style="font-size:26px;font-weight:700;margin:6px 0 4px">' + w.label + '</div>' +
     '<div style="opacity:.8;font-size:14px">' + w.nights + ' notti registrate' + (w.airNights ? ', ' + w.airNights + ' con i dati della camera' : '') + '</div></div>';
-  if (moves) h += card('Cosa è cambiato', moves);
+  h += card('Il consiglio della settimana', '<p style="margin:0;font-size:16px;font-weight:700;color:#1b2340">' + wkEsc_(w.advice.t) + '</p><p style="margin:6px 0 0;font-size:14px;color:#3b4560">' + wkEsc_(w.advice.why) + '</p>');
+  const ctx = (w.context || []).map(x => '<b>' + x.n + '</b> ' + x.label + (isNum(x.was) ? ' <span style="color:#6b7593">(di solito ' + f(x.was, x.was % 1 ? 1 : 0) + ')</span>' : '')).join(' · ');
+  const ctxP = ctx ? '<p style="margin:0 0 8px;font-size:14px;color:#1b2340">' + ctx + '.' + ((w.context || []).some(x => x.t === 'via' && x.n) ? ' L\'aria della camera delle notti fuori casa non conta.' : '') + '</p>' : '';
+  if (moves || ctxP) h += card('Cosa è cambiato', ctxP + moves);
   h += card('Sonno e recupero', '<table style="width:100%;border-collapse:collapse;font-size:14px">' + w.metrics.slice(0, 7).map(row).join('') + '</table>' +
     (w.best ? '<p style="margin:12px 0 0;font-size:13px;color:#3b4560">Notte migliore: <b>' + dname(w.best.date) + '</b> (' + w.best.score + ') · peggiore: <b>' + dname(w.worst.date) + '</b> (' + w.worst.score + ')</p>' : ''));
   h += card('Casa', '<table style="width:100%;border-collapse:collapse;font-size:14px">' + w.metrics.slice(8).map(row).join('') + '</table>' +

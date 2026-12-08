@@ -62,7 +62,11 @@ costruire o analizzare, eventualmente un'attività programmata per i report peri
 - La scheda `Motore` ha anche **"aria camera adesso"** e **"aria camera notte scorsa"** (notte 23-7 di Madrid: CO2 media,
   minima, massima con l'ora del picco, minuti sopra 1000 e 1400, temperatura e umidità medie) con **"notte scorsa calcolata
   il"**: chi legge il foglio da fuori (altre chat, report) usa queste righe, non l'inizio del log. Dalle 7:00 la notte scorsa
-  è quella appena finita (`eNightFor_`, provata da `testNotteScorsa`); si ricalcola a ogni giro.
+  è quella appena finita (`eNightFor_`, provata da `testNotteScorsa`); si ricalcola a ogni giro. Se la CO2 resta sotto 460 ppm tutta
+  la notte la riga aggiunge "camera vuota?": notte fuori casa, l'aria non è la tua notte.
+- **Dati da non fraintendere nelle analisi**: le notti con `away` (casella "Fuori casa" o camera vuota) non hanno aria della
+  camera; passi e stress della riga Garmin di oggi (e di ieri prima dell'import del mattino) sono parziali (`day_partial`).
+  Il "solito" di HRV, battito e sonno è la mediana delle 60 notti prima.
 - Il connettore Google Drive permette a Claude di leggere il progetto (`download_file_content` con
   `application/vnd.google-apps.script+json`) per controllare, non di modificarlo.
 - **Diagnosi senza aprire l'app** (l'app è privata, Claude non può aprirla): a ogni giro il motore

@@ -233,7 +233,8 @@ function eAirNight_(ss) {
   if (!s.n) return 'nessuna lettura valida per la ' + label + ' (' + E_NIGHT_FROM + '-' + E_NIGHT_TO + ')';
   return label + ' · CO2 media ' + s.co2Avg + ' ppm, minima ' + s.co2Min + ', massima ' + s.co2Max + ' alle ' + s.peakAt +
     ', sopra 1000 per ' + s.over1000 + ' min, sopra 1400 per ' + s.over1400 + ' min · temperatura media ' + f1(s.tAvg) +
-    ' °C · umidità media ' + f1(s.rhAvg) + ' % · ' + s.n + ' letture';
+    ' °C · umidità media ' + f1(s.rhAvg) + ' % · ' + s.n + ' letture' +
+    (s.n >= 24 && s.co2Max <= N_EMPTY_CO2 ? ' · camera vuota? (CO2 ferma al livello di fuori: notte fuori casa, non conta)' : '');
 }
 
 /**
