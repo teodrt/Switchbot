@@ -178,13 +178,53 @@ test('nAssemble_: le schede nuove arrivano all\'app', () => {
 
 test('fuori casa: la notte resta, l\'aria della camera no', () => {
   const sb = [['timestamp', 'temp_c', 'rh_pct', 'co2_ppm', 'battery']];
-  for (let i = 0; i < 6 * 24 * 3; i++) { const t = new Date(Date.UTC(2026, 0, 1, 0, 0) + i * 600000).toISOString().slice(0, 16).replace('T', ' '); sb.push([t, 18, 50, 410, 100]); }
+  for (let i = 0; i < 6 * 24 * 3; i++) { const t = new Date(Date.UTC(2026, 0, 1, 0, 0) + i * 600000).toISOString().slice(0, 16).replace('T', ' '); sb.push([t, 18, 50, 600 + (i % 40) * 10, 100]); }
   const D = nAssemble_({ sb: sb, Garmin: [['date']], Renpho: [['date']],
     Umore: [N_MOOD_HEADER, ['2026-01-02', '09:00', '', '', '', 'A Londra', 'via']] }, '2026-01-03 12:00', {});
   const a = D.nights.find(n => n.date === '2026-01-02'), b = D.nights.find(n => n.date === '2026-01-03');
-  assert(a && a.away && a.air === null, 'notte fuori: ' + JSON.stringify(a));
+  assert(a && a.away && a.air === null && !a.away_auto, 'notte fuori: ' + JSON.stringify(a));
   assert(!D.nightSeries['2026-01-02'], 'curva tolta');
   assert(b && b.air && !b.away, 'notte a casa intatta');
+});
+
+test('camera vuota: riconosciuta da sola, "ero a casa" la fa tornare, una notte con persone no', () => {
+  const sb = [['timestamp', 'temp_c', 'rh_pct', 'co2_ppm', 'battery']];
+  // notte del 2: ferma a 405-425 (vuota); notte del 3: finestre aperte, 480-700 (a casa)
+  for (let i = 0; i < 6 * 24 * 3; i++) { const ms = Date.UTC(2026, 0, 1, 0, 0) + i * 600000, t = new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+    sb.push([t, 18, 50, t < '2026-01-02 12:00' ? 405 + (i % 5) * 5 : 480 + (i % 12) * 20, 100]); }
+  const S = { sb: sb, Garmin: [['date']], Renpho: [['date']] };
+  const D = nAssemble_(S, '2026-01-03 12:00', {});
+  const a = D.nights.find(n => n.date === '2026-01-02'), b = D.nights.find(n => n.date === '2026-01-03');
+  assert(a && a.away && a.away_auto && a.air === null && a.empty_co2 > 400, 'vuota: ' + JSON.stringify(a));
+  assert(b && b.air && !b.away, 'finestre aperte ma a casa: ' + JSON.stringify(b && b.air));
+  const H = nAssemble_(S, '2026-01-03 12:00', { home: ['2026-01-02'] });
+  const a2 = H.nights.find(n => n.date === '2026-01-02');
+  assert(a2 && a2.air && !a2.away, 'confermata a casa');
+});
+
+test('passi e stress di oggi (e di ieri prima dell\'import) non entrano nei calcoli', () => {
+  const g = [['date', 'sleep_score', 'stress_avg', 'steps'], ['2026-01-01', 80, 30, 9000], ['2026-01-02', 75, 25, 5704], ['2026-01-03', 70, 12, 53]];
+  const D = nBuild_([['timestamp', 'temp_c', 'rh_pct', 'co2_ppm', 'battery']], g, [['date']], '2026-01-03 09:00');
+  const by = {}; D.nights.forEach(n => { by[n.date] = n; });
+  assert.strictEqual(by['2026-01-03'].steps, null); assert.strictEqual(by['2026-01-03'].steps_so_far, 53); assert(by['2026-01-03'].day_partial);
+  assert.strictEqual(by['2026-01-02'].steps, 5704, 'ieri già riletto stamattina');
+  const E = nBuild_([['timestamp', 'temp_c', 'rh_pct', 'co2_ppm', 'battery']], g.slice(0, 3), [['date']], '2026-01-03 06:00');
+  const e2 = E.nights.find(n => n.date === '2026-01-02');
+  assert.strictEqual(e2.steps, null, 'ieri non ancora riletto: provvisorio'); assert.strictEqual(E.nights.find(n => n.date === '2026-01-01').steps, 9000);
+});
+
+test('report: contesto della settimana e un consiglio solo', () => {
+  const nights = [], mood = [];
+  for (let i = 0; i < 35; i++) { const d = new Date(Date.UTC(2026, 10, 2) + i * 86400000).toISOString().slice(0, 10), wk = i >= 28;
+    nights.push({ date: d, score: 75, hrv: wk ? 38 : 50 + (i % 3), rhr: 52, bed_start: '23:00', air: wk && i < 31 ? { co2_avg: 1150, over1000_min: 300, temp_avg: 19 } : null, away: wk && i >= 31 });
+    if (wk) mood.push({ date: d, tags: i % 7 < 3 ? ['ufficio'] : [] }); }
+  const w = wkBuild_({ nights: nights, mood: mood, activities: [], body: [] }, '2026-12-07');
+  const via = w.context.find(x => x.t === 'via'), off = w.context.find(x => x.t === 'ufficio');
+  assert(via && via.n === 4, 'notti fuori: ' + JSON.stringify(w.context)); assert(off && off.n === 3);
+  assert.strictEqual(w.advice.t, 'Più aria in camera di notte');
+  const q = wkBuild_({ nights: nights.map(n => Object.assign({}, n, { air: null })), mood: [], activities: [], body: [] }, '2026-12-07');
+  assert(!q.context.find(x => x.t === 'ufficio'), 'senza check-in niente conteggi'); assert.strictEqual(q.advice.t, 'Recupero sotto il solito');
+  assert(wkHtml_(w, '').indexOf('Il consiglio della settimana') > 0);
 });
 
 test('lavori del pianificatore: funzioni esistenti', () => {

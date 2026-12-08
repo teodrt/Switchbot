@@ -46,7 +46,7 @@ function nAssemble_(S, now, settings) {
   const out = nBuild_(S.sb || [], S.Garmin || [], S.Renpho || [], now);
   out.activities = nActivities_(S.Attivita || []);
   out.mood = nMood_(S[N_MOOD_TAB] || []);
-  nAway_(out);
+  nAway_(out, settings);
   out.settings = settings || {};
   out.calendar = nCal_(S.Calendario || []);
   out.weather = nMeteo_(S.Meteo || []);
@@ -54,14 +54,28 @@ function nAssemble_(S, now, settings) {
   return out;
 }
 
-/** Notti con la casella "Fuori casa" (via): l'aria della camera non è la tua notte, quindi non entra nei calcoli. */
-function nAway_(out) {
-  const away = {};
-  (out.mood || []).forEach(m => { if ((m.tags || []).indexOf('via') >= 0) away[m.date] = true; });
-  (out.nights || []).forEach(n => { if (away[n.date]) { n.away = true; n.air = null; } });
-  if (out.nightSeries) Object.keys(away).forEach(d => { delete out.nightSeries[d]; });
+/**
+ * Notti fuori casa: l'aria della camera non è la tua notte, quindi non entra nei calcoli.
+ * - casella "Fuori casa" (via) del check-in: confermata;
+ * - camera vuota (CO2 ferma al livello dell'aria esterna tutta la notte, nEmptyRoom_): tolta anche senza casella,
+ *   con away_auto, così l'app chiede conferma. "No, ero a casa" la salva in APP_SETTINGS.home e la notte torna a contare.
+ */
+function nAway_(out, settings) {
+  const tagged = {}, home = {};
+  (out.mood || []).forEach(m => { if ((m.tags || []).indexOf('via') >= 0) tagged[m.date] = true; });
+  ((settings && settings.home) || []).forEach(d => { home[d] = true; });
+  (out.nights || []).forEach(n => {
+    if (tagged[n.date]) { n.away = true; n.air = null; }
+    else if (!home[n.date] && nEmptyRoom_(n.air)) { n.away = true; n.away_auto = true; n.empty_co2 = n.air.co2_avg; n.air_auto = n.air; n.air = null; }
+    if (n.away && out.nightSeries) delete out.nightSeries[n.date];
+  });
   out.nights = (out.nights || []).filter(n => n.score !== undefined || n.air || n.away);
 }
+
+// Camera vuota: con qualcuno che dorme la CO2 sale sempre sopra l'aria esterna (~420 ppm), anche a finestre aperte
+// (notti a casa con due finestre aperte: media 500-600, massimo 700). Ferma sotto 460 per tutta la notte = nessuno.
+const N_EMPTY_CO2 = 460;
+function nEmptyRoom_(a) { return !!(a && a.n >= 24 && typeof a.co2_max === 'number' && a.co2_max > 0 && a.co2_max <= N_EMPTY_CO2); }
 
 /** Scheda Calendario -> { 'yyyy-MM-dd': { fisio, sera, last, n } } (giorno dell'impegno). */
 function nCal_(rows) {
@@ -193,6 +207,15 @@ function ritmoSaveCheckin(c) {
       try { cxWeatherDaily(); weather = cxWeatherMap_(); } catch (e) { weather = {}; }
       return Object.assign({}, st, { weather: weather });
     }
+    if (isDay(s.home_add)) st.home = (st.home || []).filter(d => d !== s.home_add).concat([s.home_add]).slice(-60);   // "ero a casa"
+    if (s.weather_raw && st.place) {   // meteo scaricato dall'app (ripiego quando Open-Meteo rifiuta lo script)
+      const j = s.weather_raw, h = j && j.hourly, ok = k => Array.isArray(h && h[k]) && h[k].length === h.time.length && h[k].every(v => v === null || typeof v === 'number');
+      if (!h || !Array.isArray(h.time) || h.time.length > 24 * 100 || !h.time.every(t => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(t)) ||
+        !['temperature_2m', 'relative_humidity_2m', 'surface_pressure'].every(ok)) return { weather: null };
+      const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+      cxWrite_(ss, CX_MET_TAB, CX_MET_HEADER, cxMeteoRows_({ hourly: h }, Utilities.formatDate(new Date(), N_TZ, "yyyy-MM-dd'T'HH:mm")), 1);
+      return { weather: cxWeatherMap_() };
+    }
     if ('hide' in s) st.hide = (s.hide || []).filter(x => N_FEATURES.indexOf(x) >= 0);   // riquadri che la persona non vuole vedere
     if (s.exp_start && N_EXPS.indexOf(s.exp_start.id) >= 0 && isDay(s.exp_start.start))
       st.exps = (st.exps || []).filter(e => e.start !== s.exp_start.start).concat([{ id: s.exp_start.id, start: s.exp_start.start }]).slice(-12);
@@ -275,6 +298,16 @@ function nBuild_(sbRows, gRows, rRows, now) {
       rhr: gv(r, 'rhr'), bb_wake: gv(r, 'bb_wake'), stress: gv(r, 'stress_avg'), steps: gv(r, 'steps')
     };
   }
+
+  // Passi e stress del giorno sono parziali finché il giorno non è finito e Garmin non l'ha riletto: la riga di oggi
+  // (arriva al mattino) e quella di ieri se la riga di oggi non è ancora arrivata. Si tolgono dai calcoli.
+  const todayG = now.slice(0, 10);
+  Object.keys(garmin).forEach(d => {
+    if (d >= todayG || (d === prevDay(todayG) && !garmin[todayG])) {
+      const g = garmin[d];
+      if (g.steps !== null || g.stress !== null) { g.day_partial = true; g.steps_so_far = g.steps; g.steps = null; g.stress = null; }
+    }
+  });
 
   // Finestra di sonno della notte che finisce il giorno d: orari Garmin, altrimenti 23:00-07:30.
   const windowOf = d => {

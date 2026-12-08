@@ -40,6 +40,11 @@ Sopra il contagiri c'è sempre la notte a cui si riferisce (in giallo se non è 
 Caselle "Ieri e stanotte" nel check-in (fisio, antidolorifico, alcol, caffè dopo le 15, cena tardi, finestra aperta, ufficio, tè, fuori casa):
 ognuna entra nell'analisi come fattore (notti con contro notti senza).
 "Fuori casa" in più toglie dai calcoli l'aria della camera di quella notte (sonno e HRV restano): la camera vuota non è la tua notte.
+Camera vuota riconosciuta da sola (`nEmptyRoom_`): CO2 massima della notte ≤ 460 ppm con almeno 24 letture (con qualcuno
+che dorme sale sempre sopra, anche a finestre aperte). La notte esce dai calcoli e in Oggi compare "Eri fuori casa?":
+"Sì" mette la casella nel check-in di quel giorno, "No" salva la data in `APP_SETTINGS.home` e la notte torna a contare.
+Passi e stress del giorno sono provvisori finché Garmin non rilegge il giorno finito (la riga di oggi, e quella di ieri
+se la riga di oggi non è ancora arrivata): restano fuori dai calcoli (`day_partial`, `steps_so_far`).
 
 ## Contesto: dolore, ora ideale, meteo, calendario, corpo
 
@@ -48,7 +53,9 @@ ognuna entra nell'analisi come fattore (notti con contro notti senza).
 - **Ora ideale** (Sonno, Stasera, mail della sera): `nBedWindow_`, 25°-75° percentile dell'ora di inizio sonno
   nel terzo migliore delle ultime 90 notti (finestra 30-90 minuti), score medio dentro e fuori, serie di notti di fila.
 - **Meteo fuori** (Casa, solo quando ci sono i dati; la città si chiede solo se non è impostata): notte per notte da Open-Meteo, con la camera a confronto. Fattori dell'analisi:
-  temperatura esterna della notte, variazione della pressione in 24 ore.
+  temperatura esterna della notte, variazione della pressione in 24 ore. Se dopo le 9 manca la notte appena passata
+  (Open-Meteo a volte rifiuta lo script), la scarica l'app e la manda allo script (`ritmoSaveCheckin({settings:{weather_raw}})`),
+  che la controlla e la scrive con le stesse regole (`cxMeteoRows_`).
 - **Calendario**: fisio (conta solo se in calendario ci sono sedute) e serate con impegni dopo le 21 come fattori.
 - **Tendenza della composizione** (Corpo, e storia in Oggi se serve): pendenza robusta di grasso e muscoli sugli
   ultimi 60 giorni (almeno 4 pesate); avviso se il grasso sale più di 0,5 punti al mese o i muscoli calano
@@ -62,19 +69,21 @@ In Sport (e come link nel riquadro del recupero): HRV, battito a riposo (inverti
 ultime 3 notti divisa per il normale di prima dell'operazione. Un giorno è verde se tutte e tre sono ≥ 95 %; "pronto"
 dopo 7 giorni verdi di fila con dolore medio dei check-in degli ultimi 7 giorni ≤ 3/10 (se ce ne sono almeno 3).
 Il testo ricorda di chiedere conferma al fisioterapista o al medico. "Dopo l'ultimo allenamento" e il dettaglio di ogni
-attività mostrano la notte dopo rispetto alle 30 notti prima (recuperato se HRV e battito ≥ 95 %).
+attività mostrano la notte dopo rispetto alle 60 notti prima (recuperato se HRV e battito ≥ 95 %).
 
 ## Esperimenti e "Stasera"
 
 Esperimenti di 7 notti (Insight): camera sotto 20 °C, CO2 sotto 800, a dormire entro le 23, niente caffè dopo le 15.
 L'app controlla da sola ogni notte (sensore, Garmin o check-in) e confronta le notti rispettate (almeno 3) con le
 14 notti prima dell'inizio: profondo, score, HRV, battito, Body Battery, dolore. Elenco in `APP_SETTINGS.exps`.
+Contano solo 7 notti valide (a casa e con il dato): le notti fuori casa o senza dati si saltano e l'esperimento
+si allunga, al massimo 21 giorni dall'inizio.
 "Stasera" in Oggi: un consiglio solo, dall'esperimento in corso o dalla camera in quel momento, con "Prova per 7 notti".
 Tema: pulsante in alto a destra (automatico secondo il telefono, chiaro, scuro), ricordato nel browser.
 
 ## Punteggio di recupero
 
-Media pesata di: sleep score (35 %), HRV rispetto alla mediana delle 30 notti precedenti (25 %),
+Media pesata di: sleep score (35 %), HRV rispetto alla mediana delle 60 notti precedenti (25 %),
 battito a riposo rispetto alla mediana (20 %), Body Battery al risveglio (20 %).
 HRV e battito usano una scala morbida sullo scarto d dalla mediana: 70 = come al solito,
 sopra `70 + 25 × tanh(d / s)` (al massimo 95, s = 0,15 per HRV e 0,06 per il battito),
@@ -114,3 +123,11 @@ Se il link dell'app finisce con `#diario=<JSON in base64url>` (lista di `{date, 
 all'apertura l'app mostra i giorni e li salva con un tocco tramite `ritmoSaveCheckin`, un giorno alla volta.
 Serve a riportare nel foglio giorni raccontati in chat. I valori già salvati restano (note unite, tag sommati);
 solo gli ultimi 60 giorni, al massimo 31. Il link contiene dati personali: si dà solo in chat, mai nel repo.
+
+## Report del lunedì
+
+Settimana lunedì-domenica contro le 4 settimane prima (`wkBuild_`). In più: "Il consiglio della settimana", uno solo,
+il primo che serve in quest'ordine: CO2 sopra 1000 per più di un'ora in almeno 2 notti, camera sopra 20,5 °C,
+addormentamento 30 minuti o più tardi, HRV in calo, dolore salito di 1 punto; altrimenti "Continua così". E il
+contesto: giorni in ufficio, notti fuori casa, fisio, antidolorifico, alcol, caffè tardi (solo con almeno 3 check-in
+veri nella settimana: con meno uno 0 non vuol dire niente).
