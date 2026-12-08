@@ -41,7 +41,7 @@ Caselle "Ieri e stanotte" nel check-in (fisio, antidolorifico, alcol, caffè dop
 ognuna entra nell'analisi come fattore (notti con contro notti senza).
 "Fuori casa" in più toglie dai calcoli l'aria della camera di quella notte (sonno e HRV restano): la camera vuota non è la tua notte.
 Camera vuota riconosciuta da sola (`nEmptyRoom_`): CO2 massima della notte ≤ 460 ppm con almeno 24 letture (con qualcuno
-che dorme sale sempre sopra, anche a finestre aperte). La notte esce dai calcoli e in Oggi compare "Eri fuori casa?":
+che dorme sale sempre sopra, anche a finestre aperte). La notte esce dai calcoli e in Oggi compare "Eri fuori casa?" (ultime 8 settimane):
 "Sì" mette la casella nel check-in di quel giorno, "No" salva la data in `APP_SETTINGS.home` e la notte torna a contare.
 Passi e stress del giorno sono provvisori finché Garmin non rilegge il giorno finito (la riga di oggi, e quella di ieri
 se la riga di oggi non è ancora arrivata): restano fuori dai calcoli (`day_partial`, `steps_so_far`).
