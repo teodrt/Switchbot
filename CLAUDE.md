@@ -10,6 +10,8 @@ prestazioni sportive e umore. Nomi su Google: script "Ritmo - Raccolta dati", fo
 - **Il repo è pubblico.** Non committare mai: token, secret, ID di fogli o script Google,
   ID dei dispositivi, email, indirizzi o luoghi, dati di salute o export (CSV, JSON).
   Questi stanno nelle proprietà dello script Apps Script o nel foglio Google.
+  Eccezioni, con il consenso esplicito del proprietario, solo sul ramo `main` (`dashboard.gs`): la data della sua
+  operazione (`N_OP_DATE`, 19/11/2026) e la città per il meteo, solo città e coordinate del centro (`N_PLACE`, 25/11/2026).
 - Rispondi all'utente in italiano, con il trattino normale (non quello lungo).
 - Le chiamate all'API SwitchBot fatte da Claude per diagnosi sono **solo GET**
   (`/devices`, `/devices/{id}/status`). Mai inviare comandi ai dispositivi.
@@ -39,7 +41,10 @@ costruire o analizzare, eventualmente un'attività programmata per i report peri
   (`RITMO_P*`, `RITMO_MD5`), usata se GitHub non risponde o il codice nuovo non compila.
 - **Un solo trigger**: `ritmoTick` ogni 10 minuti. `engine.gs` decide i lavori (`E_JOBS`: SwitchBot a
   ogni giro, Garmin dalle 7:30 ogni 30 minuti finché non arriva la notte appena passata (al massimo fino alle 13),
-  Renpho dopo le 11, promemoria del check-in alle 12 se manca, report il lunedì dopo le 8:40), le operazioni una
+  Renpho dopo le 11, promemoria del check-in via mail appena arriva la notte da Garmin (dalle 7; alle 12 se la
+  notte non arriva; una volta al giorno; niente se il check-in è fatto), calendario alle 6:30 (fisio e serate dopo le 21,
+  `context.gs`), meteo della notte alle 7:15 (Open-Meteo, solo se nell'app è scelta la città), mail della sera alle 21:30
+  (aria adesso, cosa sistemare, ora ideale, esperimento), report il lunedì dopo le 8:40), le operazioni una
   tantum (`E_MIGRATIONS`, una per giro, registrate in `MIGRATIONS_DONE`) e rimuove ogni altro trigger.
   Un lavoro fallito si riprova dopo un'ora. Registro in `ENGINE_LOG`, mostrato nell'app (Insight).
 - Per cambiare il codice di raccolta: modificare i `.gs` su `main`. Niente da incollare. Un nuovo file
@@ -51,6 +56,17 @@ costruire o analizzare, eventualmente un'attività programmata per i report peri
   `wk` report, `e` pianificatore.
 - Rischio accettato dall'utente (17/11/2026): il codice di `main` gira con il suo account Google e
   vede le chiavi nelle proprietà. Le chiavi non vanno mai nel repo.
+- **Permessi Google**: lo script ottiene solo i permessi che Google vede nei file del progetto (Motore), non nel codice
+  scaricato. Per mail (promemoria, report) serve aver eseguito una volta `ritmoAutorizza` (in `motore.gs`). Se un
+  lavoro fallisce per un permesso mancante, il pianificatore chiude il giorno con un solo messaggio nel registro.
+- La scheda `Motore` ha anche **"aria camera adesso"** e **"aria camera notte scorsa"** (notte 23-7 di Madrid: CO2 media,
+  minima, massima con l'ora del picco, minuti sopra 1000 e 1400, temperatura e umidità medie) con **"notte scorsa calcolata
+  il"**: chi legge il foglio da fuori (altre chat, report) usa queste righe, non l'inizio del log. Dalle 7:00 la notte scorsa
+  è quella appena finita (`eNightFor_`, provata da `testNotteScorsa`); si ricalcola a ogni giro. Se la CO2 resta sotto 460 ppm tutta
+  la notte la riga aggiunge "camera vuota?": notte fuori casa, l'aria non è la tua notte.
+- **Dati da non fraintendere nelle analisi**: le notti con `away` (casella "Fuori casa" o camera vuota) non hanno aria della
+  camera; passi e stress della riga Garmin di oggi (e di ieri prima dell'import del mattino) sono parziali (`day_partial`).
+  Il "solito" di HRV, battito e sonno è la mediana delle 60 notti prima.
 - Il connettore Google Drive permette a Claude di leggere il progetto (`download_file_content` con
   `application/vnd.google-apps.script+json`) per controllare, non di modificarlo.
 - **Diagnosi senza aprire l'app** (l'app è privata, Claude non può aprirla): a ogni giro il motore
@@ -65,7 +81,8 @@ costruire o analizzare, eventualmente un'attività programmata per i report peri
 - Controlli automatici: `node tests/run.js` (sintassi, nomi globali unici, `nBuild_` su un foglio finto,
   scritture senza doppioni). Girano su GitHub a ogni pull request (`.github/workflows/check.yml`).
 - Impostazioni dell'utente (es. data dell'operazione) si salvano dall'app nella proprietà `APP_SETTINGS`
-  (`ritmoSaveCheckin({settings})`), mai nel repo. `RITMO_URL` (facoltativa) è il link messo nelle mail.
+  (`ritmoSaveCheckin({settings})`), mai nel repo. `RITMO_URL` (facoltativa) è il link messo nelle mail;
+  se manca si usa `APP_URL`, salvata dall'app all'apertura (indirizzo della pagina che la contiene).
 
 - L'interfaccia (`app/ritmo.js`, `app/ritmo.css`) si carica a ogni apertura dall'ultimo commit di
   `main`: il caricatore chiede lo SHA a api.github.com e usa `cdn.jsdelivr.net/gh/teodrt/Switchbot@<sha>`,
@@ -73,6 +90,12 @@ costruire o analizzare, eventualmente un'attività programmata per i report peri
 - Prima del merge: provare con i dati reali (Node + Playwright) e aggiornare l'anteprima privata.
 - L'utente apre l'app dal link di test della web app (finisce con `/dev`, solo per il proprietario).
 - `DATA` arriva solo da Apps Script: nessun dato personale in `app/`.
+- **Anteprima live accanto alla chat**: l'artifact privato "Ritmo" (l'unico con quel titolo nella lista degli artifact)
+  legge il foglio con il connettore Google Drive a ogni apertura (capability `mcp`, tool `download_file_content`) e
+  ricostruisce `DATA` con le funzioni di `dashboard.gs`; se Drive non risponde mostra la copia incorporata.
+  Si costruisce con `tools/live-preview.py` (id del foglio da variabile d'ambiente, mai nel repo) e si ripubblica sullo
+  stesso URL a ogni modifica dell'interfaccia. **All'inizio di ogni sessione aprirla con Artifact `open`**, così
+  l'utente vede subito i dati aggiornati qui di fianco.
 - **A ogni modifica, in fondo al messaggio all'utente, stampare sempre i link**: anteprima privata
   (artifact su claude.ai), link `/dev` dell'app e pull request. I link non vanno nel repo (ID):
   si prendono dalla conversazione, dalla lista degli artifact o dalla scheda `Motore`.
@@ -152,11 +175,13 @@ apps-script/motore.gs     motore fisso (file "Motore" nel progetto): scarica ed 
 apps-script/engine.json   elenco dei file scaricati dal motore
 apps-script/engine.gs     pianificatore: lavori, migrazioni, trigger, stato
 apps-script/switchbot.gs  logger SwitchBot (ogni 10 minuti)
-apps-script/garmin.gs     import Garmin (ogni giorno alle 10)
+apps-script/garmin.gs     import Garmin (dalle 7:30 finché non arriva la notte)
+apps-script/context.gs    calendario (fisio, serate tardi: solo sì/no e orari) e meteo della notte (Open-Meteo)
+apps-script/air.gs        aria della camera condivisa con una seconda persona
 apps-script/renpho.gs     import Renpho (ogni giorno alle 11, API non ufficiale)
 apps-script/dashboard.gs  web app Ritmo: legge il foglio e prepara i dati (nBuild_ è pura, provabile in Node);
                           ritmoSaveCheckin salva il check-in (chiamata dall'app con google.script.run)
-apps-script/report.gs     report settimanale via email (lunedì 8:40), wkBuild_ è pura
+apps-script/report.gs     report settimanale (lunedì 8:40) e mail della sera (21:30); wkBuild_ e wkEveningBuild_ sono pure
 apps-script/ritmo.html    caricatore della web app (DATA dal foglio + app da jsDelivr)
 app/ritmo.js              interfaccia dell'app e motore di analisi (pubblicata da main)
 app/ritmo.css             stile dell'app

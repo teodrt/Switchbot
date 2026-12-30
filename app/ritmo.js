@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   // Versione: data della release (aggiornarla a ogni modifica) e commit da cui jsDelivr ha servito il file.
-  const RELEASE = '18 nov 2026 · v5.6';
+  const RELEASE = '8 dic 2026 · v5.10.1';
   const SRC = (document.currentScript && document.currentScript.src) || '';
   const REF = (SRC.match(/@([0-9a-f]{7,40}|main)\//) || [])[1] || 'locale';
   const FONTS = 'https://fonts.googleapis.com/css2?family=Saira:ital,wght@1,600;1,700;1,800&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap';
@@ -60,11 +60,14 @@
   const bedMin = s => { if (!/^\d{2}:\d{2}$/.test(s || '')) return null; const m = +s.slice(0, 2) * 60 + +s.slice(3, 5); return m >= 720 ? m - 1440 : m; };
   // Caselle del check-in: cosa hai fatto ieri e stanotte (si collegano alla notte appena passata).
   const TAGS = [['fisio', 'Fisio', 'fisioterapia del giorno prima', 'dopo la fisio', 'senza fisio', 'Dopo la fisioterapia'],
-    ['antidolorifico', 'Antidolorifico', 'antidolorifico', 'con antidolorifico', 'senza', 'Con l\'antidolorifico'],
+    ['antidolorifico', 'Antidolorifico', 'antidolorifico', 'con antidolorifico', 'senza antidolorifico', 'Con l\'antidolorifico'],
     ['alcol', 'Alcol', 'alcol la sera prima', 'dopo alcol', 'senza alcol', 'Dopo aver bevuto alcol'],
-    ['caffe', 'Caffè dopo le 15', 'caffè dopo le 15', 'caffè tardi', 'senza', 'Con il caffè dopo le 15'],
-    ['cena', 'Cena tardi', 'cena tardi', 'cena tardi', 'cena presto', 'Dopo una cena tardi'],
-    ['finestra', 'Finestra aperta', 'finestra aperta di notte', 'finestra aperta', 'chiusa', 'Con la finestra aperta']];
+    ['caffe', 'Caffè dopo le 15', 'caffè dopo le 15', 'con caffè tardi', 'senza caffè tardi', 'Con il caffè dopo le 15'],
+    ['cena', 'Cena tardi', 'cena tardi', 'dopo una cena tardi', 'dopo una cena presto', 'Dopo una cena tardi'],
+    ['finestra', 'Finestra aperta', 'finestra aperta di notte', 'con la finestra aperta', 'con la finestra chiusa', 'Con la finestra aperta'],
+    ['ufficio', 'Ufficio', 'giornata in ufficio il giorno prima', 'dopo una giornata in ufficio', 'dopo una giornata a casa', 'Dopo una giornata in ufficio'],
+    ['te', 'Tè', 'tè il giorno prima', 'dopo il tè', 'senza tè', 'Dopo aver bevuto tè'],
+    ['via', 'Fuori casa', 'notte fuori casa', 'dormendo fuori casa', 'dormendo a casa', 'Dormendo fuori casa']];
   const tagName = k => (TAGS.find(t => t[0] === k) || [k, k])[1];
   const absToDate = m => new Date(m * 60000);
   const reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -117,6 +120,10 @@
   const byDate = {}; nights.forEach(n => { byDate[n.date] = n; });
   const gNights = nights.filter(n => isNum(n.score));
   const body = DATA.body || [];
+  // Contesto: calendario (giorno dell'impegno), meteo (notte, data del risveglio), ora ideale per dormire.
+  const CAL = DATA.calendar || {}, WX = DATA.weather = DATA.weather || {}, BW = DATA.bedWindow || null;
+  const calFisio = Object.keys(CAL).some(d => CAL[d].fisio);   // il calendario conta per la fisio solo se ci sono sedute segnate
+  const theil = pts => { const sl = []; for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) { const dx = pts[j][0] - pts[i][0]; if (dx > 0) sl.push((pts[j][1] - pts[i][1]) / dx); } return sl.length ? median(sl) : null; };
   const L = DATA.last;
   const today = (DATA.now || '').slice(0, 10) || (L && L.date);
   const ACTS = (DATA.activities || []).map(a => ({ date: a[0], time: a[1], type: a[2], name: a[3], min: a[4], km: a[5], hr: a[6], hrMax: a[7], kcal: a[8], te: a[9], ane: a[10], load: a[11], vo2: a[12] }));
@@ -127,7 +134,9 @@
     const prev = nights.slice(Math.max(0, i - 7), i).map(x => bedMin(x.bed_start)).filter(isNum);
     if (prev.length >= 4) n._irreg = Math.abs(b - median(prev));
   });
-  const baseline = (date, k, days) => { const prev = nights.filter(n => n.date < date && isNum(n[k])).slice(-(days || 30)); return prev.length >= 7 ? median(prev.map(n => n[k])) : null; };
+  // Il tuo solito: mediana delle 60 notti prima. Con 30 un periodo storto di 2-3 settimane diventava il "solito"
+  // (HRV: 39 ms con 30 notti, 49 ms con 60, contro 50 prima dell'operazione) e il calo spariva dai confronti.
+  const baseline = (date, k, days) => { const prev = nights.filter(n => n.date < date && isNum(n[k])).slice(-(days || 60)); return prev.length >= 7 ? median(prev.map(n => n[k])) : null; };
 
   // Recupero: ogni parte è un punteggio 0-100 rispetto alla tua media (mediana delle notti precedenti).
   // Scala morbida: 70 = come al solito, al massimo 95 anche con scarti grandi, così non si satura.
@@ -186,8 +195,15 @@
       { id: 'rh', label: 'umidità della camera', axis: 'umidità camera (%)', get: n => n.air ? n.air.rh_avg : null, show: v => fmt(v) + ' %', room: true, when: 'Con aria più umida', hiP: v => 'l\'umidità è almeno al ' + fmt(v) + ' %', loP: v => 'è al massimo al ' + fmt(v) + ' %' },
       { id: 'sscore', label: 'sleep score della notte', axis: 'sleep score della notte', get: n => n.score, show: v => fmt(v), only: MOODO, when: 'Dopo notti migliori', hiP: v => 'lo sleep score è almeno ' + fmt(v), loP: v => 'è al massimo ' + fmt(v) },
       { id: 'shrv', label: 'HRV della notte', axis: 'HRV della notte (ms)', get: n => n.hrv, show: v => fmt(v) + ' ms', only: MOODO, when: 'Con HRV più alta', hiP: v => 'l\'HRV è almeno ' + fmt(v) + ' ms', loP: v => 'è al massimo ' + fmt(v) + ' ms' },
-      ...TAGS.map(t => ({ id: 'tag_' + t[0], label: t[2], get: n => MB[n.date] ? ((MB[n.date].tags || []).indexOf(t[0]) >= 0 ? 1 : 0) : null, binary: true, hiName: t[3], loName: t[4], when: t[5] })),
-      { id: 'weekend', label: 'notti del weekend', get: n => { const w = dow(n.date); return w === 6 || w === 0 ? 1 : 0; }, binary: true, hiName: 'weekend', loName: 'in settimana', when: 'Nel weekend' }
+      ...TAGS.map(t => ({ id: 'tag_' + t[0], label: t[2], get: n => {
+        const m = MB[n.date], c = t[0] === 'fisio' && calFisio ? CAL[addDays(n.date, -1)] : null;
+        if (c && c.fisio) return 1;
+        if (m) return (m.tags || []).indexOf(t[0]) >= 0 ? 1 : 0;
+        return c ? 0 : null; }, binary: true, hiName: t[3], loName: t[4], when: t[5] })),
+      { id: 'sera', label: 'impegni dopo le 21 il giorno prima', get: n => { const c = CAL[addDays(n.date, -1)]; return c ? (c.sera ? 1 : 0) : null; }, binary: true, hiName: 'dopo una serata con impegni', loName: 'dopo una serata libera', when: 'Dopo una serata con impegni dopo le 21' },
+      { id: 'out_t', label: 'temperatura esterna della notte', axis: 'temperatura fuori (°C)', get: n => WX[n.date] && isNum(WX[n.date].t) ? WX[n.date].t : null, show: v => fmt(v, 1) + ' °C', when: 'Con le notti più calde fuori', hiP: v => 'fuori di notte ci sono almeno ' + fmt(v, 1) + ' °C', loP: v => 'al massimo ' + fmt(v, 1) + ' °C' },
+      { id: 'p_dp', label: 'variazione della pressione in 24 ore', axis: 'variazione pressione (hPa)', get: n => WX[n.date] && isNum(WX[n.date].dp) ? WX[n.date].dp : null, show: v => (v > 0 ? '+' : '') + fmt(v, 1) + ' hPa', when: 'Con la pressione in salita', hiP: v => 'la pressione cambia di ' + (v > 0 ? '+' : '') + fmt(v, 1) + ' hPa o più in 24 ore', loP: v => 'di ' + (v > 0 ? '+' : '') + fmt(v, 1) + ' hPa o meno' },
+      { id: 'weekend', label: 'notti del weekend', get: n => { const w = dow(n.date); return w === 6 || w === 0 ? 1 : 0; }, binary: true, hiName: 'nel weekend', loName: 'in settimana', when: 'Nel weekend' }
     ];
     const OUTCOMES = [
       { id: 'score', label: 'sleep score', the: 'lo sleep score', get: n => n.score, dec: 0, unit: '', better: 1 },
@@ -252,7 +268,7 @@
   const findingTitle = t => `${t.f.when}: ${t.o.label} più ${t.dir > 0 ? 'alto' : 'basso'}` + (t.f.binary ? ` di ${fmt(Math.abs(t.effect), t.o.dec)}${t.o.unit}` : '');
   const findingBody = t => {
     const lo = t.groups[0], hi = t.groups[t.groups.length - 1];
-    return t.f.binary ? `In media ${fmt(hi.v, t.o.dec)}${t.o.unit} nel ${t.f.hiName} (${hi.n} notti) contro ${fmt(lo.v, t.o.dec)}${t.o.unit} ${t.f.loName} (${lo.n}).`
+    return t.f.binary ? `In media ${fmt(hi.v, t.o.dec)}${t.o.unit} ${t.f.hiName} (${hi.n} notti) contro ${fmt(lo.v, t.o.dec)}${t.o.unit} ${t.f.loName} (${lo.n}).`
       : `Quando ${t.f.hiP(t.cuts[1])}, ${t.o.the} è in media ${fmt(hi.v, t.o.dec)}${t.o.unit}; quando ${t.f.loP(t.cuts[0])}, ${fmt(lo.v, t.o.dec)}${t.o.unit}.`;
   };
 
@@ -575,9 +591,15 @@
   const ENERGY = ['Scarico', 'Basso', 'Normale', 'Buono', 'Carico'], MOODL = ['Giù', 'Così così', 'Normale', 'Bene', 'Ottimo'];
   // Diario: una riga per check-in con i tre valori e la nota; tocca per modificare.
   const moodLevel = (v, hi) => !isNum(v) ? '' : hi ? (v >= 4 ? 'good' : v >= 3 ? 'warn' : 'bad') : (v <= 2 ? 'good' : v <= 5 ? 'warn' : 'bad');
+  // Le caselle valgono per il giorno prima e la notte: nel diario si dice di quale giorno sono (es. "giovedì:").
+  const diaryTags = (d, m) => {
+    const p = addDays(d, -1), calF = (m.tags || []).indexOf('fisio') < 0 && CAL[p] && CAL[p].fisio;
+    const pills = (m.tags || []).map(t => '<span class="pill">' + esc(tagName(t)) + '</span>').join('') + (calF ? '<span class="pill">Fisio (calendario)</span>' : '');
+    return pills ? '<span class="dprev">' + GIORNI[dow(p)] + ':</span>' + pills : '';
+  };
   const diaryRow = (d, m) => m
     ? `<button class="drow" data-day="${d}"><span class="dd"><b>${cap(GIORNI[dow(d)].slice(0, 3))} ${dLabel(d)}</b>${d === today ? '<em>oggi</em>' : ''}</span>
-        <span class="dv"><span class="pill ${moodLevel(m.energy, 1)}">Energia ${fmt(m.energy)}</span><span class="pill ${moodLevel(m.mood, 1)}">Umore ${fmt(m.mood)}</span><span class="pill ${moodLevel(m.pain, 0)}">Dolore ${fmt(m.pain)}</span>${(m.tags || []).map(t => '<span class="pill">' + esc(tagName(t)) + '</span>').join('')}</span>
+        <span class="dv">${isNum(m.energy) ? `<span class="pill ${moodLevel(m.energy, 1)}">Energia ${fmt(m.energy)}</span>` : ''}${isNum(m.mood) ? `<span class="pill ${moodLevel(m.mood, 1)}">Umore ${fmt(m.mood)}</span>` : ''}${isNum(m.pain) ? `<span class="pill ${moodLevel(m.pain, 0)}">Dolore ${fmt(m.pain)}</span>` : ''}${diaryTags(d, m)}</span>
         ${m.note ? `<span class="dn">“${esc(m.note)}”</span>` : ''}</button>`
     : `<button class="drow miss" data-day="${d}"><span class="dd"><b>${cap(GIORNI[dow(d)].slice(0, 3))} ${dLabel(d)}</b>${d === today ? '<em>oggi</em>' : ''}</span><span class="dv faint">nessun check-in · <span class="more">aggiungi +</span></span></button>`;
   const bindDiary = el => el.querySelectorAll('.drow').forEach(b => { b.onclick = e => { e.stopPropagation(); buzz(); openCheckin(null, b.dataset.day); }; });
@@ -632,6 +654,56 @@
     };
     box.appendChild(save);
   });
+  // Diario da un link: l'indirizzo dell'app con "#diario=<JSON in base64url>" (giorni ricostruiti in chat).
+  // Niente dati nel codice: arrivano solo dal link, si mostrano e si salvano con un tocco, un giorno alla volta.
+  const diaryFromHash = hsh => {
+    const m = String(hsh || '').replace(/^#/, '').match(/^diario=([A-Za-z0-9_-]+={0,2})$/);
+    if (!m) return [];
+    let list = [];
+    try {
+      const bin = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
+      list = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+    } catch (e) { return []; }
+    const lo = addDays(today, -60), ok = (v, a, b) => isNum(v) && v >= a && v <= b;
+    return (Array.isArray(list) ? list : []).filter(e => e && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && e.date >= lo && e.date <= today).slice(0, 31).map(e => {
+      const old = MOOD.find(x => x.date === e.date) || {}, note = String(e.note || '').trim(), was = String(old.note || '').trim();
+      const r = { date: e.date, note: (note && was && note.indexOf(was) < 0 ? was + ' · ' + note : note || was).slice(0, 280),
+        tags: Array.from(new Set((old.tags || []).concat(Array.isArray(e.tags) ? e.tags : []))).filter(t => TAGS.some(x => x[0] === t)) };
+      [['energy', 1, 5], ['mood', 1, 5], ['pain', 0, 10]].forEach(([k, a, b]) => { const v = ok(e[k], a, b) ? e[k] : old[k]; if (ok(v, a, b)) r[k] = v; });
+      return r;
+    }).sort((a, b) => a.date < b.date ? -1 : 1);
+  };
+  const importDiary = () => {
+    const gs = window.google && google.script;
+    if (!gs || !gs.url || !gs.run) return;
+    try { gs.url.getLocation(loc => {
+      const list = diaryFromHash(loc && loc.hash);
+      if (!list.length) return;
+      sheet((box, close) => {
+        paint(box, 'insight');
+        box.innerHTML = `<div><span class="eyebrow"><i></i>Diario</span><h2 style="margin-top:6px">${list.length} giorni da salvare</h2>
+          <p class="muted small" style="margin-top:4px">Ricostruiti da quello che hai raccontato. Controlla e salva: finiscono nel foglio come i check-in.</p></div>
+          <div class="diary">${list.map(e => diaryRow(e.date, e)).join('')}</div>`;
+        const save = h('button', 'btn', icon('check') + 'Salva nel diario');
+        save.querySelector('svg').style.cssText = 'width:18px;height:18px;stroke:#fff;fill:none;stroke-width:2.6';
+        save.onclick = () => {
+          save.disabled = true; let i = 0;
+          const next = () => {
+            if (i >= list.length) {
+              try { gs.history.replace(null, {}, ''); } catch (e) {}
+              ANALYSIS = null; close(); toast('Diario salvato: ' + list.length + ' giorni'); updateFab(); rerender(); return;
+            }
+            save.textContent = 'Salvo ' + (i + 1) + ' di ' + list.length + '...';
+            gs.run.withSuccessHandler(r => { MOOD = MOOD.filter(m => m.date !== r.date).concat([r]); i++; next(); })
+              .withFailureHandler(err => { save.disabled = false; save.textContent = 'Riprova'; toast('Non salvato: ' + (err && err.message ? err.message : 'errore')); })
+              .ritmoSaveCheckin(list[i]);
+          };
+          next();
+        };
+        box.appendChild(save);
+      });
+    }); } catch (e) {}
+  };
   const fab = $('#fab');
   const updateFab = () => { const done = !!todayMood(); fab.classList.toggle('done', done); fab.innerHTML = done ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>'; fab.setAttribute('aria-label', done ? 'Check-in fatto, modifica' : 'Check-in: come ti senti'); };
   fab.onclick = () => { buzz(); openCheckin(); };
@@ -709,13 +781,50 @@
   const saveSettings = (st, done) => {
     const run = window.google && google.script && google.script.run;
     if (!run) { toast('Anteprima: il salvataggio funziona solo nell\'app Ritmo'); return; }
-    run.withSuccessHandler(r => { Object.keys(SETTINGS).forEach(k => delete SETTINGS[k]); Object.assign(SETTINGS, r || {}); toast('Salvato'); if (done) done(); rerender(); })
+    run.withSuccessHandler(r => { r = r || {}; if (r.weather) { Object.keys(WX).forEach(k => delete WX[k]); Object.assign(WX, r.weather); delete r.weather; ANALYSIS = null; }
+        Object.keys(SETTINGS).forEach(k => delete SETTINGS[k]); Object.assign(SETTINGS, r); toast('Salvato'); if (done) done(); rerender(); })
       .withFailureHandler(err => toast('Non salvato: ' + (err && err.message ? err.message : 'errore'))).ritmoSaveCheckin({ settings: st });
   };
   // Parti dell'app che ognuno può nascondere (impostazione sul proprio account, APP_SETTINGS.hide).
   const FEATURES = { recovery: 'Recupero dall\'operazione', tonight: 'Stasera' };
   const featureOn = id => (SETTINGS.hide || []).indexOf(id) < 0;
   const setHidden = (id, hide) => saveSettings({ hide: (SETTINGS.hide || []).filter(x => x !== id).concat(hide ? [id] : []) });
+  // Notte con la camera vuota (CO2 ferma al livello di fuori): l'app la toglie dai calcoli e chiede conferma.
+  // Sì -> casella "Fuori casa" nel check-in di quel giorno; No -> APP_SETTINGS.home e la notte torna a contare.
+  const awayCard = () => {
+    const tagged = d => { const m = MOOD.find(x => x.date === d); return !!(m && (m.tags || []).indexOf('via') >= 0); };
+    const n = nights.filter(x => x.away_auto && x.date > addDays(today, -56) && !tagged(x.date) && (SETTINGS.home || []).indexOf(x.date) < 0).pop();
+    if (!n) return null;
+    const c = h('section', 'card'); paint(c, 'casa');
+    c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Eri fuori casa?</span></div>
+      <p class="small">La notte di ${GIORNI[dow(addDays(n.date, -1))]} ${dLabel(addDays(n.date, -1))} → ${GIORNI[dow(n.date)]} ${dLabel(n.date)} la CO2 in camera è rimasta ferma a <b>${fmt(n.empty_co2)} ppm</b>, come l'aria di fuori: sembra che in camera non ci fosse nessuno.</p>
+      <p class="hint">Finché non rispondi, l'aria di quella notte non entra nei calcoli.</p>
+      <div class="row-wrap"><button class="chip" id="awY">Sì, fuori casa</button><button class="chip" id="awN">No, ero a casa</button></div>`;
+    $('#awY', c).onclick = e => { e.stopPropagation(); buzz();
+      const run = window.google && google.script && google.script.run;
+      if (!run) { toast('Anteprima: il salvataggio funziona solo nell\'app Ritmo'); return; }
+      const old = MOOD.find(x => x.date === n.date) || {};
+      run.withSuccessHandler(r => { MOOD = MOOD.filter(m => m.date !== r.date).concat([r]); ANALYSIS = null; toast('Segnata come notte fuori casa'); rerender(); })
+        .withFailureHandler(err => toast('Non salvato: ' + (err && err.message ? err.message : 'errore')))
+        .ritmoSaveCheckin({ date: n.date, energy: old.energy, mood: old.mood, pain: old.pain, note: old.note || '', tags: Array.from(new Set((old.tags || []).concat(['via']))) }); };
+    $('#awN', c).onclick = e => { e.stopPropagation(); buzz();
+      saveSettings({ home_add: n.date }, () => { if (n.air_auto) { n.air = n.air_auto; } n.away = n.away_auto = false; ANALYSIS = null; }); };
+    return c;
+  };
+  // Meteo di riserva: se stamattina il server non l'ha avuto (Open-Meteo a volte rifiuta gli indirizzi di Google),
+  // lo scarica l'app e lo manda allo script, che lo controlla e lo scrive nella scheda Meteo come farebbe lui.
+  const weatherFallback = () => {
+    const run = window.google && google.script && google.script.run, P = SETTINGS.place;
+    if (!run || !P || !isNum(P.lat) || !isNum(P.lon) || WX[today] || (DATA.now || '').slice(11, 16) < '09:00' || !window.fetch) return;
+    const past = Object.keys(WX).length < 30 ? 92 : 3;
+    fetch('https://api.open-meteo.com/v1/forecast?latitude=' + P.lat + '&longitude=' + P.lon + '&hourly=temperature_2m,relative_humidity_2m,surface_pressure&past_days=' + past + '&forecast_days=1&timezone=Europe%2FMadrid')
+      .then(r => r.ok ? r.json() : null).then(j => {
+        const hr = j && j.hourly; if (!hr || !Array.isArray(hr.time)) return;
+        run.withSuccessHandler(r => { if (r && r.weather) { Object.keys(WX).forEach(k => delete WX[k]); Object.assign(WX, r.weather); ANALYSIS = null; rerender(); } })
+          .withFailureHandler(() => {})
+          .ritmoSaveCheckin({ settings: { weather_raw: { hourly: { time: hr.time, temperature_2m: hr.temperature_2m, relative_humidity_2m: hr.relative_humidity_2m, surface_pressure: hr.surface_pressure } } } });
+      }).catch(() => {});
+  };
   const recoveryCard = () => {
     const c = h('section', 'card'); paint(c, 'corpo');
     const OP = SETTINGS.op_date;
@@ -742,7 +851,48 @@
       <p class="small muted">Adesso rispetto al tuo normale di prima (100 % = come prima).</p>
       ${pre.length >= 10 ? `<div class="rlines">${rows}</div><p class="hint">La tacca è il 100 %. Tocca una riga per i valori.</p>` : '<p class="empty">Servono almeno 10 notti nei 60 giorni prima dell\'operazione per il confronto.</p>'}
       ${pm.length ? `<p class="small">Dolore: <b class="num">${fmt(painNow, 1)}</b>/10 in media ${pm.length >= 7 ? 'negli ultimi 7 check-in' : 'nei check-in fatti'}${pm.length >= 8 ? ' (all\'inizio ' + fmt(avg(pm.slice(0, 7).map(m => m.pain)), 1) + ')' : ''}.</p>` : ''}`;
+    const sr = sportReady();
+    if (sr) { const l = h('button', 'more', sr.green ? 'Ritorno allo sport: pronto dai dati ›' : 'Ritorno allo sport: ' + Math.min(sr.streak, 7) + ' / 7 giorni ›'); l.style.justifySelf = 'start'; l.onclick = e => { e.stopPropagation(); buzz(); go('sport'); }; c.appendChild(l); }
     $('#opEdit', c).onclick = e => { e.stopPropagation(); ask(); };
+    return c;
+  };
+
+  // Ritorno allo sport: HRV, battito a riposo e sonno profondo (mediana delle ultime 3 notti) almeno al 95 % del
+  // normale di prima dell'operazione per 7 giorni di fila, e dolore medio dei check-in recenti al massimo 3/10.
+  const SR_M = [['HRV', 'hrv', 1, ' ms'], ['Battito a riposo', 'rhr', -1, ' bpm'], ['Sonno profondo', 'deep', 1, ' min']];
+  const sportReady = () => {
+    const OP = SETTINGS.op_date; if (!OP) return null;
+    const pre = gNights.filter(n => n.date >= addDays(OP, -60) && n.date < OP); if (pre.length < 10) return null;
+    const base = {}; SR_M.forEach(m => { base[m[1]] = median(pre.map(n => n[m[1]])); });
+    const post = gNights.filter(n => n.date > OP);
+    const dayPct = i => { const w = post.slice(Math.max(0, i - 2), i + 1); const out = {};
+      SR_M.forEach(m => { const v = median(w.map(n => n[m[1]])), b = base[m[1]]; out[m[1]] = isNum(v) && isNum(b) && v && b ? 100 * (m[2] > 0 ? v / b : b / v) : null; }); return out; };
+    const days = post.map((n, i) => { const pc = dayPct(i); return { date: n.date, pc: pc, ok: SR_M.every(m => isNum(pc[m[1]]) && pc[m[1]] >= 95) }; });
+    let streak = 0; for (let i = days.length - 1; i >= 0 && days[i].ok; i--) streak++;
+    const pm = MOOD.filter(m => m.date > addDays(today, -7) && isNum(m.pain)), pain = pm.length >= 3 ? avg(pm.map(m => m.pain)) : null;
+    const painOk = pain === null ? null : pain <= 3;
+    const last = days[days.length - 1] || null;
+    return { base: base, days: days.slice(-7), streak: streak, now: last ? last.pc : {}, pain: pain, painN: pm.length, painOk: painOk, green: streak >= 7 && painOk !== false };
+  };
+  // Recupero dopo un allenamento: la notte dopo rispetto alla mediana delle 60 notti prima.
+  const afterWorkout = a => { const n = byDate[addDays(a.date, 1)]; if (!n || !isNum(n.score)) return null;
+    const bh = baseline(n.date, 'hrv'), br = baseline(n.date, 'rhr'), bs = baseline(n.date, 'score');
+    const hp = isNum(n.hrv) && bh ? 100 * n.hrv / bh : null, rp = isNum(n.rhr) && br ? 100 * br / n.rhr : null;
+    const good = (hp === null || hp >= 95) && (rp === null || rp >= 95);
+    return { n: n, hp: hp, rp: rp, bs: bs, good: good }; };
+  const sportReadyCard = () => {
+    const r = sportReady(); if (!r) return null;
+    const c = h('section', 'card'); paint(c, 'sport');
+    const verdict = r.green ? 'Dai dati sei pronto per riprendere gradualmente. Chiedi conferma al fisioterapista o al medico prima di ricominciare.'
+      : r.painOk === false ? 'Il dolore medio di questi giorni è sopra 3/10: aspetta che scenda prima di riprendere.'
+      : 'Non ancora: servono 7 giorni di fila con HRV, battito a riposo e sonno profondo almeno al 95 % del tuo normale.';
+    c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Ritorno allo sport</span><span class="pill ${r.green ? 'good' : 'warn'}">${r.green ? 'pronto' : Math.min(r.streak, 7) + ' / 7 giorni'}</span></div>
+      <p class="small">${verdict}</p>
+      <div class="xmarks">${r.days.map(d => `<i class="${d.ok ? 'ok' : 'no'}"${tipAttr('<b>' + cap(GIORNI[dow(d.date)]) + ' ' + dLabel(d.date) + '</b><br>' + SR_M.map(m => m[0] + ' ' + (isNum(d.pc[m[1]]) ? Math.round(d.pc[m[1]]) + ' %' : '-')).join(' · '))}></i>`).join('')}</div>
+      <div class="rlines">${SR_M.map(m => { const pc = r.now[m[1]], st = !isNum(pc) ? '' : pc >= 95 ? 'good' : pc >= 85 ? 'warn' : 'bad';
+        return `<div class="rline"${tipAttr('<b>' + m[0] + '</b><br>Mediana delle ultime 3 notti rispetto al tuo normale di prima dell\'operazione (' + fmt(r.base[m[1]]) + m[3] + '). Serve almeno il 95 %.' + (m[2] < 0 ? ' Più basso è meglio.' : ''))}><span>${m[0]}</span><div class="track"><i data-w="${isNum(pc) ? Math.min(100, pc / 1.3).toFixed(0) : 0}%" style="background:var(--${st || 'faint'})"></i><b class="mark" style="left:73.1%"></b></div><span class="${st} num">${isNum(pc) ? Math.round(pc) + ' %' : '-'}</span></div>`; }).join('')}
+        <div class="rline"><span>Dolore</span><span class="small muted" style="grid-column:span 2">${r.pain === null ? 'servono almeno 3 check-in negli ultimi 7 giorni (ne hai ' + r.painN + ')' : fmt(r.pain, 1) + '/10 di media negli ultimi 7 giorni · serve 3 o meno'}</span></div></div>
+      <p class="hint">Ogni tacca è un giorno: verde se tutte e tre le misure sono al 95 % o più. La tacca sulle barre è il 95 %.</p>`;
     return c;
   };
 
@@ -757,20 +907,28 @@
   const EXP_M = [['Sonno profondo', n => n.deep, ' min', 1, 0], ['Sleep score', n => n.score, '', 1, 0], ['HRV', n => n.hrv, ' ms', 1, 0], ['Battito a riposo', n => n.rhr, ' bpm', -1, 0],
     ['Body Battery', n => n.bb_wake, '', 1, 0], ['Dolore al mattino', n => moodBy()[n.date] ? moodBy()[n.date].pain : null, '/10', -1, 1]];
   const expList = () => (SETTINGS.exps || []).filter(e => EXPS[e.id]);
-  const expState = e => { const k = Math.min(7, dayNum(today) - dayNum(e.start)), end = e.stop || addDays(e.start, 7);
-    const ns = nights.filter(n => n.date > e.start && n.date <= addDays(e.start, 7) && n.date <= end);
-    const marks = ns.map(n => ({ date: n.date, ok: EXPS[e.id].ok(n) }));
-    const done = !!e.stop || k >= 7;
-    const base = gNights.filter(n => n.date <= e.start && n.date > addDays(e.start, -14));
-    const kept = ns.filter(n => EXPS[e.id].ok(n) === true && isNum(n.score));
+  // Contano solo le notti valide: a casa e con il dato per il controllo. Le notti fuori casa (o senza dati) non
+  // contano e l'esperimento si allunga finché non ne arrivano 7, al massimo per 21 giorni.
+  const EXP_MAXD = 21;
+  const expState = e => { const lim = e.stop || addDays(e.start, EXP_MAXD);
+    const all = nights.filter(n => n.date > e.start && n.date <= lim && n.date <= today);
+    const valid = all.filter(n => !n.away && EXPS[e.id].ok(n) !== null).slice(0, 7);
+    const lastV = valid.length ? valid[valid.length - 1].date : e.start;
+    const skipped = all.filter(n => n.date <= (valid.length >= 7 ? lastV : today) && valid.indexOf(n) < 0 && (n.away || (EXPS[e.id].ok(n) === null && n.date < today)));
+    const marks = valid.map(n => ({ date: n.date, ok: EXPS[e.id].ok(n) }));
+    const done = !!e.stop || valid.length >= 7 || dayNum(today) - dayNum(e.start) >= EXP_MAXD;
+    const base = gNights.filter(n => n.date <= e.start && n.date > addDays(e.start, -14) && !n.away);
+    const kept = valid.filter(n => EXPS[e.id].ok(n) === true && isNum(n.score));
     const res = EXP_M.map(m => { const a = avg(base.map(m[1]).filter(isNum)), b = avg(kept.map(m[1]).filter(isNum)); return { m: m, a: a, b: b, d: isNum(a) && isNum(b) ? b - a : null }; });
-    return { e: e, x: EXPS[e.id], night: Math.max(0, k), done: done, marks: marks, kept: kept.length, res: res, base: base.length }; };
+    return { e: e, x: EXPS[e.id], night: valid.length, done: done, marks: marks, kept: kept.length, res: res, base: base.length,
+      skipped: skipped.length, away: skipped.filter(n => n.away).length }; };
+  const expSkip = st => st.skipped ? `<p class="hint">${st.skipped} ${st.skipped === 1 ? 'notte non contata' : 'notti non contate'}${st.away === st.skipped ? ' (fuori casa)' : st.away ? ' (' + st.away + ' fuori casa, le altre senza dati)' : ' (senza dati)'}: l'esperimento si allunga per avere 7 notti vere.</p>` : '';
   const activeExp = () => { const l = expList(); const e = l[l.length - 1]; if (!e) return null; const st = expState(e); return st.done ? null : st; };
-  const expMarks = st => `<div class="xmarks">${[...Array(7)].map((_, i) => { const d = addDays(st.e.start, i + 1), m = st.marks.find(x => x.date === d);
-    const cls = !m ? (d <= today ? 'wait' : '') : m.ok === true ? 'ok' : m.ok === false ? 'no' : 'wait';
-    return `<i class="${cls}"${tipAttr('<b>Notte ' + (i + 1) + '</b> · ' + cap(GIORNI[dow(d)]) + ' ' + dLabel(d) + '<br>' + (cls === 'ok' ? 'rispettata' : cls === 'no' ? 'non rispettata' : d <= today ? 'dati non ancora arrivati' : 'ancora da fare'))}></i>`; }).join('')}</div>`;
-  const expResult = st => st.kept < 3 ? `<p class="small muted">Notti rispettate: ${st.kept} su 7. Ne servono almeno 3 per un confronto.</p>`
-    : `<p class="small">Notti rispettate: <b>${st.kept}</b> su 7, confrontate con le ${st.base} notti prima dell'esperimento.</p><div class="xres">${st.res.filter(r => isNum(r.d)).map(r => {
+  const expMarks = st => `<div class="xmarks">${[...Array(7)].map((_, i) => { const m = st.marks[i];
+    const cls = !m ? '' : m.ok === true ? 'ok' : 'no';
+    return `<i class="${cls}"${tipAttr('<b>Notte ' + (i + 1) + '</b>' + (m ? ' · ' + cap(GIORNI[dow(m.date)]) + ' ' + dLabel(m.date) + '<br>' + (m.ok ? 'rispettata' : 'non rispettata') : '<br>ancora da fare'))}></i>`; }).join('')}</div>`;
+  const expResult = st => st.kept < 3 ? `<p class="small muted">Notti rispettate: ${st.kept} su ${st.night} valide. Ne servono almeno 3 per un confronto.</p>`
+    : `<p class="small">Notti rispettate: <b>${st.kept}</b> su ${st.night} valide, confrontate con le ${st.base} notti prima dell'esperimento.</p><div class="xres">${st.res.filter(r => isNum(r.d)).map(r => {
         const good = r.d * r.m[3] > 0, tiny = Math.abs(r.d) < (r.m[4] ? .3 : r.m[2] === ' min' ? 5 : 2);
         return `<div><span>${r.m[0]}</span><span class="num muted">${fmt(r.a, r.m[4])} → ${fmt(r.b, r.m[4])}${r.m[2]}</span><b class="num ${tiny ? 'faint' : good ? 'good' : 'bad'}">${r.d > 0 ? '+' : ''}${fmt(r.d, r.m[4])}</b></div>`; }).join('')}</div>
       <p class="hint">7 notti sono poche: prendilo come un indizio forte, non una certezza. Ripetere l'esperimento lo conferma.</p>`;
@@ -779,8 +937,8 @@
     const c = h('section', 'card'); paint(c, 'insight');
     const st = activeExp(), past = expList().map(expState).filter(x => x.done).reverse();
     if (st) {
-      c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Esperimento in corso</span><span class="muted small">notte ${Math.min(7, st.night + 1)} di 7</span></div>
-        <h3>${st.x.t}</h3><p class="small">${st.x.how}</p>${expMarks(st)}<p class="hint">Controllo automatico: ${st.x.auto}.</p>
+      c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Esperimento in corso</span><span class="muted small">${st.night} di 7 notti valide</span></div>
+        <h3>${st.x.t}</h3><p class="small">${st.x.how}</p>${expMarks(st)}<p class="hint">Controllo automatico: ${st.x.auto}. Le notti fuori casa non contano.</p>${expSkip(st)}
         ${st.kept >= 3 ? '<span class="eyebrow">Come sta andando</span>' + expResult(st) : ''}<button class="more" id="xStop">Interrompi l'esperimento</button>`;
       $('#xStop', c).onclick = () => { buzz(); saveSettings({ exp_stop: st.e.start }); };
     } else {
@@ -796,14 +954,102 @@
   const tonightCard = () => {
     const st = activeExp(), rm = DATA.room, c = h('section', 'card color'); paint(c, 'sonno');
     let t = '', why = '', exp = null;
-    if (st) { t = st.x.how; why = 'Esperimento "' + st.x.t + '", notte ' + Math.min(7, st.night + 1) + ' di 7.'; }
+    if (st) { t = st.x.how; why = 'Esperimento "' + st.x.t + '": ' + st.night + ' di 7 notti valide.'; }
     else if (rm && isNum(rm.temp) && rm.temp > 20.5) { t = 'Camera a ' + fmt(rm.temp, 1) + ' °C: abbassala di 2-3 gradi prima di dormire.'; why = 'Sotto i 20 °C di solito il sonno profondo aumenta.'; exp = 'temp'; }
     else if (rm && isNum(rm.co2) && rm.co2 > 800) { t = 'CO2 a ' + fmt(rm.co2) + ' ppm: socchiudi la finestra o la porta stanotte.'; why = 'Con la CO2 sotto 800 ppm l\'aria della notte resta fresca.'; exp = 'co2'; }
+    else if (BW) { t = 'Prova ad addormentarti tra le ' + BW.from + ' e le ' + BW.to + '.'; why = 'È la finestra delle tue notti migliori' + (BW.streak ? ': sei a ' + BW.streak + (BW.streak === 1 ? ' notte' : ' notti') + ' di fila.' : '.'); exp = 'bed'; }
     else { t = 'Cerca di addormentarti entro le 23.'; why = 'Un orario regolare aiuta HRV e recupero.'; exp = 'bed'; }
     c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Stasera</span>${st ? `<span class="muted small">esperimento</span>` : '<button class="more" id="tHide">nascondi</button>'}</div><p style="font-weight:600">${esc(t)}</p><p class="small muted">${esc(why)}</p>
       ${st ? expMarks(st) : exp ? `<button class="more" id="tExp">Prova per 7 notti ›</button>` : ''}`;
     const b = $('#tExp', c); if (b) b.onclick = e => { e.stopPropagation(); buzz(); startExp(exp); };
     const th = $('#tHide', c); if (th) th.onclick = e => { e.stopPropagation(); buzz(); setHidden('tonight', true); };
+    return c;
+  };
+
+  // Dolore giorno per giorno (check-in del mattino) con sotto gli eventi: fisio (dal check-in di oggi = ieri,
+  // o dal calendario), antidolorifico (ieri o stanotte) e notti con sleep score sotto 60.
+  const painCard = () => {
+    const pm = MOOD.filter(m => isNum(m.pain)).sort((a, b) => a.date < b.date ? -1 : 1);
+    if (!pm.length) return null;
+    const x1 = dayNum(today), x0 = x1 - 30, inR = d => dayNum(d) >= x0 && dayNum(d) <= x1;
+    const fis = new Set(), anti = new Set();
+    MOOD.forEach(m => { (m.tags || []).forEach(t => { const d = addDays(m.date, -1); if (t === 'fisio') fis.add(d); if (t === 'antidolorifico') anti.add(d); }); });
+    if (calFisio) Object.keys(CAL).forEach(d => { if (CAL[d].fisio) fis.add(d); });
+    const bad = gNights.filter(n => n.score < 60 && inR(n.date)).map(n => n.date);
+    const ev = (set, y) => Array.from(set).filter(inR).sort().map(d => [dayNum(d), y, d]);
+    const pts = pm.filter(m => inR(m.date)).map(m => [dayNum(m.date), m.pain, m.date]);
+    const c = h('section', 'card'); paint(c, 'insight');
+    const rec = pm.filter(m => dayNum(m.date) > x1 - 21).map(m => [dayNum(m.date), m.pain]);
+    const sl = rec.length >= 5 ? theil(rec) : null, wk = isNum(sl) ? sl * 7 : null;
+    const trend = !isNum(wk) ? `servono almeno 5 check-in in 3 settimane per la tendenza (ne hai ${rec.length})`
+      : Math.abs(wk) < .3 ? 'stabile nelle ultime 3 settimane' : wk < 0 ? `in calo di ${fmt(-wk, 1)} punti a settimana` : `in aumento di ${fmt(wk, 1)} punti a settimana`;
+    c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Dolore</span><span class="pill ${!isNum(wk) ? '' : wk < -.3 ? 'good' : wk > .3 ? 'bad' : ''}">${isNum(wk) ? (wk < -.3 ? 'in calo' : wk > .3 ? 'in aumento' : 'stabile') : pm.length + ' check-in'}</span></div>
+      <p class="small muted">Ultimi 30 giorni, da 0 a 10: ${trend}.</p>`;
+    const MB2 = moodBy();
+    lineChart(c, { h: 150, series: [
+        { data: pts, color: 'var(--c-insight)', w: 2.4, dots: 3.2 },
+        { data: ev(fis, -1), color: 'var(--c-sport)', line: false, dots: 3.4 },
+        { data: ev(anti, -1.9), color: 'var(--purple)', line: false, dots: 3.4 },
+        { data: bad.map(d => [dayNum(d), -2.8, d]), color: 'var(--c-sonno)', line: false, dots: 3.4 }],
+      yMin: -3.2, yMax: 10, yFmt: v => v < -.01 ? '' : fmt(Math.abs(v) < .01 ? 0 : v), xMin: x0, xMax: x1, xTicks: dateTicks, aria: 'Dolore e fisioterapia',
+      tip: p => { const d = p[2], n = byDate[d], m = MB2[d];
+        return `${dLabel(d)} · dolore <b>${fmt(p[1])}</b>/10` + (fis.has(addDays(d, -1)) ? ' · fisio ieri' : '') + (anti.has(addDays(d, -1)) ? ' · antidolorifico' : '') + (n && isNum(n.score) ? ' · notte ' + n.score : '') + (m && m.note ? '<br>“' + esc(m.note) + '”' : ''); } });
+    c.appendChild(h('div', 'legend', `<span><i class="sw" style="background:var(--c-insight)"></i>dolore</span><span><i class="sw dotsw" style="background:var(--c-sport)"></i>fisio</span><span><i class="sw dotsw" style="background:var(--purple)"></i>antidolorifico</span><span><i class="sw dotsw" style="background:var(--c-sonno)"></i>notte sotto 60</span>`));
+    return c;
+  };
+  // La tua ora ideale per addormentarti (calcolata in nBedWindow_) con le ultime 7 notti.
+  const bedCard = () => {
+    if (!BW) return null;
+    const c = h('section', 'card'); paint(c, 'sonno');
+    const diff = isNum(BW.inAvg) && isNum(BW.outAvg) ? BW.inAvg - BW.outAvg : null;
+    c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>La tua ora ideale</span><span class="pill ${BW.streak >= 3 ? 'good' : ''}">${BW.streak} ${BW.streak === 1 ? 'notte' : 'notti'} di fila</span></div>
+      <div class="mid">${BW.from} - ${BW.to}</div>
+      <p class="small muted">È quando inizia il sonno nelle tue notti migliori (${BW.nTop} su ${BW.nAll}). ${isNum(diff) ? `Notti iniziate in questa finestra: sleep score medio <b>${fmt(BW.inAvg)}</b> (${BW.inN}); fuori: <b>${fmt(BW.outAvg)}</b> (${BW.outN})${Math.abs(diff) < 3 ? ', differenza ancora piccola' : ''}.` : ''}</p>
+      <div class="xmarks">${BW.last.map(x => `<i class="${x.ok ? 'ok' : 'no'}"${tipAttr('<b>' + cap(GIORNI[dow(x.date)]) + ' ' + dLabel(x.date) + '</b><br>sonno iniziato alle ' + esc(x.bed) + (x.ok ? ', nella finestra' : ', fuori dalla finestra'))}></i>`).join('')}</div>
+      <p class="hint">Ultime 7 notti: verde se il sonno è iniziato nella finestra.</p>`;
+    return c;
+  };
+  // Meteo fuori: notte per notte (Open-Meteo), con la camera a confronto. Senza città: si sceglie qui.
+  const weatherCard = () => {
+    const c = h('section', 'card'); paint(c, 'casa');
+    const days = Object.keys(WX).sort(), place = SETTINGS.place;
+    const ask = () => {
+      c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Meteo fuori</span></div>
+        <p class="small muted">Scrivi la tua città: Ritmo prende temperatura e pressione delle notti (servizio meteo gratuito, posizione arrotondata a circa 1 km, salvata solo nel tuo script).</p>
+        <div class="row-wrap"><input type="text" id="cityIn" placeholder="Es. Barcellona" class="dinput" autocomplete="off"><button class="btn" id="citySave" style="padding:10px 16px;font-size:.9rem">Salva</button></div>`;
+      $('#citySave', c).onclick = e => { e.stopPropagation(); const v = $('#cityIn', c).value.trim(); if (!v) { toast('Scrivi una città'); return; } toast('Cerco la città e scarico il meteo...'); saveSettings({ city: v }); };
+    };
+    if (!days.length) { if (place) return null; ask(); return c; }   // città già scelta: il riquadro arriva con i dati, senza domande
+    const ld = days[days.length - 1], w = WX[ld], n = byDate[ld];
+    const pts = days.filter(d => dayNum(d) > dayNum(ld) - 30 && isNum(WX[d].t)).map(d => [dayNum(d), WX[d].t, d]);
+    const room = days.filter(d => dayNum(d) > dayNum(ld) - 30 && byDate[d] && byDate[d].air && isNum(byDate[d].air.temp_avg)).map(d => [dayNum(d), byDate[d].air.temp_avg, d]);
+    c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Meteo fuori</span><span class="muted small">notte del ${dLabel(ld)}${place ? ' · ' + esc(place.name) : ''}</span></div>
+      <div class="grid3">${stat('Fuori', fmt(w.t, 1), '°C', 'media 22-7', '')}${stat('Camera', n && n.air ? fmt(n.air.temp_avg, 1) : '-', '°C', 'stessa notte', n && n.air ? tempState(n.air.temp_avg) : '')}${stat('Pressione', fmt(w.p), 'hPa', isNum(w.dp) ? (w.dp > 0 ? '+' : '') + fmt(w.dp, 1) + ' in 24 h' : '', '')}</div>`;
+    if (pts.length >= 2) {
+      lineChart(c, { h: 140, series: [{ data: pts, color: 'var(--c-casa)', w: 2.2, dots: 2.4 }, { data: room, color: 'var(--c-oggi)', w: 1.8, dash: '4 3', dots: 2 }], xTicks: dateTicks, aria: 'Temperatura fuori e in camera',
+        tip: p => { const d = p[2], r = byDate[d] && byDate[d].air; return `${dLabel(d)} · fuori <b>${fmt(WX[d].t, 1)} °C</b>` + (r && isNum(r.temp_avg) ? ' · camera <b>' + fmt(r.temp_avg, 1) + ' °C</b>' : '') + (isNum(WX[d].p) ? ' · ' + fmt(WX[d].p) + ' hPa' : ''); } });
+      c.appendChild(h('div', 'legend', '<span><i class="sw" style="background:var(--c-casa)"></i>fuori, media della notte</span><span><i class="sw" style="background:var(--c-oggi)"></i>camera</span>'));
+    }
+    return c;
+  };
+  // Tendenza della composizione (ultimi 60 giorni, almeno 4 pesate): pendenza robusta (Theil-Sen) di grasso e muscoli.
+  // Avviso se il grasso sale più di 0,5 punti al mese o se i muscoli calano per 3 pesate di fila.
+  const bodyTrend = () => {
+    const lb = body[body.length - 1]; if (!lb) return null;
+    const rec = body.filter(b => dayNum(b.date) > dayNum(lb.date) - 60);
+    const fat = rec.filter(b => isNum(b.fat)).map(b => [dayNum(b.date), b.fat]), mus = rec.filter(b => isNum(b.muscle)).map(b => [dayNum(b.date), b.muscle]);
+    if (fat.length < 4) return null;
+    const fs = theil(fat) * 30, ms = mus.length >= 4 ? theil(mus) * 30 : null;
+    const m4 = mus.slice(-4), down3 = m4.length === 4 && m4[1][1] < m4[0][1] && m4[2][1] < m4[1][1] && m4[3][1] < m4[2][1];
+    return { n: rec.length, fat: fs, mus: ms, fatUp: fs > .5, musDown: down3 || (isNum(ms) && ms < -.5), down3: down3 };
+  };
+  const bodyCard = () => {
+    const t = bodyTrend(); if (!t) return null;
+    const c = h('section', 'card'); paint(c, 'corpo');
+    const sig = v => (v > 0 ? '+' : '') + fmt(v, 1);
+    c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Tendenza della composizione</span><span class="pill ${t.fatUp || t.musDown ? 'warn' : 'good'}">${t.fatUp || t.musDown ? 'da tenere d\'occhio' : 'stabile'}</span></div>
+      <div class="grid2">${stat('Grasso', sig(t.fat), 'punti/mese', t.fatUp ? 'in aumento' : 'sotto controllo', t.fatUp ? 'warn' : 'good')}${stat('Muscoli', isNum(t.mus) ? sig(t.mus) : '-', 'punti/mese', t.down3 ? 'in calo da 3 pesate' : t.musDown ? 'in calo' : 'sotto controllo', t.musDown ? 'warn' : 'good')}</div>
+      <p class="small muted">Ultimi 60 giorni, ${t.n} pesate, pendenza che ignora le singole pesate strane. La bilancia a bioimpedenza cambia molto con l'acqua: pesati sempre al mattino, a digiuno e prima di bere.</p>`;
     return c;
   };
 
@@ -843,12 +1089,15 @@
       { const dl = h('button', 'more', 'Diario: tutti i check-in ›'); dl.style.justifySelf = 'start'; dl.onclick = e => { e.stopPropagation(); buzz(); openDiary(); }; ci.appendChild(dl); }
     }
     v.appendChild(ci);
+    { const ac = awayCard(); if (ac) v.appendChild(ac); }
     if (featureOn('recovery')) v.appendChild(recoveryCard());
+    { const pc = painCard(); if (pc) v.appendChild(pc); }
     if (featureOn('tonight')) v.appendChild(tonightCard());
 
     // storie: note, scoperte, tendenze
     const an = analysis(); setBadge();
     const stories = nightNotes(L).map(n => ({ k: n.k, i: n.i, tag: 'Stanotte', t: n.t, tip: n.tip }));
+    { const bt = bodyTrend(); if (bt && (bt.fatUp || bt.musDown)) stories.push({ k: 'var(--warn)', i: 'corpo', tag: 'Corpo', t: `<strong>${bt.fatUp ? 'Massa grassa in aumento' : 'Muscoli in calo'}</strong>: ${bt.fatUp ? (bt.fat > 0 ? '+' : '') + fmt(bt.fat, 1) + ' punti al mese' : (bt.down3 ? 'calo in 3 pesate di fila' : fmt(bt.mus, 1) + ' punti al mese')} (${bt.n} pesate in 60 giorni).`, tip: 'Pesati sempre al mattino a digiuno: la bioimpedenza oscilla con l\'acqua.', go: 'corpo' }); }
     an.trends.slice(0, 2).forEach(tt => { const good = (tt.diff * tt.o.better) > 0; stories.push({ k: good ? 'var(--good)' : 'var(--warn)', i: tt.diff > 0 ? 'up' : 'down', tag: 'Tendenza', t: `<strong>${cap(tt.o.label)} ${tt.diff > 0 ? 'in aumento' : 'in calo'}</strong>: ${fmt(tt.now, tt.o.dec)}${tt.o.unit} nelle ultime 2 settimane, ${fmt(tt.was, tt.o.dec)}${tt.o.unit} prima.` }); });
     an.findings.slice(0, 3).forEach(t => { const good = (t.dir * t.o.better) > 0; stories.push({ k: 'var(--c-insight)', i: 'spark', tag: good ? 'Ti aiuta' : 'Ti penalizza', t: `<strong>${esc(findingTitle(t))}</strong>`, tip: esc(findingBody(t)), go: 'insight' }); });
     if (stories.length) {
@@ -972,6 +1221,7 @@
     v.appendChild(card);
     const notes = nightNotes(n);
     if (notes.length) v.appendChild(h('section', 'card', notes.map(noteHTML).join('')));
+    { const bc = bedCard(); if (bc) v.appendChild(bc); }
     if (n.date <= today) {
       const c = h('section', 'card'); paint(c, 'insight');
       c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Il mattino dopo</span><span class="muted xs">check-in</span></div><div class="diary">${diaryRow(n.date, moodBy()[n.date])}</div>`;
@@ -1062,6 +1312,12 @@
       <div class="grid3" style="margin-top:12px">${stat('Allenamenti', fmt(last7.length), '', 'in 28 g ' + last28.length, '')}${stat('Minuti', fmt(sum(last7.map(a => a.min))), '', 'media sett. ' + fmt(sum(last28.map(a => a.min)) / 4), '')}${stat('Carico', fmt(acute), '', 'medio ' + fmt(chronic), zone[1])}</div>
       <div style="display:grid;gap:4px;margin-top:14px"><h2 style="font-size:1.2rem">${zone[0]}</h2><p class="muted small">${zone[2]}</p></div>`;
     v.appendChild(hero);
+    { const sr = sportReadyCard(); if (sr) v.appendChild(sr); }
+    { const lastA = ACTS.slice().reverse().find(a => afterWorkout(a));
+      if (lastA) { const w = afterWorkout(lastA), sp = sportOf(lastA.type), c = h('section', 'card tap');
+        c.innerHTML = `<div class="chead"><span class="eyebrow"><i></i>Dopo l'ultimo allenamento</span><span class="pill ${w.good ? 'good' : 'warn'}">${w.good ? 'recuperato' : 'recupero lento'}</span></div>
+          <p class="small"><b>${esc(lastA.name || sp[0])}</b> · ${cap(GIORNI[dow(lastA.date)])} ${dLabelY(lastA.date)}. La notte dopo: sleep score <b>${w.n.score}</b>${isNum(w.hp) ? ', HRV al <b>' + Math.round(w.hp) + ' %</b> del solito' : ''}${isNum(w.rp) ? ', battito a riposo al <b>' + Math.round(w.rp) + ' %</b>' : ''}.</p>`;
+        c.onclick = () => openActivity(lastA); v.appendChild(c); } }
     if (!ACTS.length) { v.appendChild(h('p', 'empty', 'Nessuna attività importata. Esegui garminActivitiesBackfill nello script per caricare lo storico da Garmin.')); return; }
     // volume settimanale
     const weeks = [], wEnd = dayNum(today) - ((dow(today) + 6) % 7) + 6;
@@ -1090,6 +1346,7 @@
     box.innerHTML = `<div class="row-wrap"><span class="lrow" style="border:0;padding:0;grid-template-columns:40px"><span class="ai">${icon(sp[1])}</span></span><div><span class="eyebrow">${sp[0]} · ${cap(GIORNI[dow(a.date)])} ${dLabelY(a.date)}</span><h2>${esc(a.name || sp[0])}</h2></div></div>
       <div class="grid3">${stat('Durata', fmt(a.min), 'min', a.time ? 'alle ' + esc(a.time) : '', '')}${stat('Distanza', isNum(a.km) && a.km > 0 ? fmt(a.km, 2) : '-', 'km', isNum(a.km) && a.km > 0 && isNum(a.min) ? fmt(a.min / a.km, 1) + ' min/km' : '', '')}${stat('Calorie', fmt(a.kcal), 'kcal', '', '')}
       ${stat('FC media', fmt(a.hr), 'bpm', 'max ' + fmt(a.hrMax), '')}${stat('Training Effect', fmt(a.te, 1), '', 'anaerobico ' + fmt(a.ane, 1), isNum(a.te) ? (a.te >= 4 ? 'warn' : 'good') : '')}${stat('Carico', fmt(a.load), '', isNum(a.vo2) ? 'VO2 max ' + fmt(a.vo2) : '', '')}</div>
+      ${(() => { const w = afterWorkout(a); return w ? `<div class="card flat"><span class="eyebrow">Recupero</span><p class="small"><span class="pill ${w.good ? 'good' : 'warn'}">${w.good ? 'recuperato' : 'recupero lento'}</span> ${isNum(w.hp) ? 'HRV al ' + Math.round(w.hp) + ' % del solito' : ''}${isNum(w.hp) && isNum(w.rp) ? ', ' : ''}${isNum(w.rp) ? 'battito a riposo al ' + Math.round(w.rp) + ' %' : ''} (100 % = come le 60 notti prima).</p></div>` : ''; })()}
       ${night && isNum(night.score) ? `<div class="card flat"><span class="eyebrow">La notte dopo</span><p class="small">Sleep score <strong>${night.score}</strong>, HRV <strong>${fmt(night.hrv)}</strong> ms, Body Battery al risveglio <strong>${fmt(night.bb_wake)}</strong>.</p></div>` : ''}`;
   });
 
@@ -1119,6 +1376,7 @@
     comp.appendChild(h('div', 'hbar', [['Grasso', lb.fat, 40, '%'], ['Muscoli', lb.muscle, 60, '%'], ['Acqua', lb.water, 70, '%']].map(x => `<div class="line"><span class="muted">${x[0]}</span><div class="track"><i data-w="${isNum(x[1]) ? (100 * x[1] / x[2]).toFixed(0) : 0}%"></i></div><span class="v">${fmt(x[1], 1)} ${x[3]}</span></div>`).join('')));
     comp.appendChild(h('div', 'grid3', stat('BMI', fmt(lb.bmi, 1), '', lb.bmi < 25 ? 'nella norma' : lb.bmi < 30 ? 'sovrappeso' : 'alto', !isNum(lb.bmi) ? '' : lb.bmi < 25 ? 'good' : lb.bmi < 30 ? 'warn' : 'bad') + stat('Viscerale', fmt(lb.visfat), '', isNum(lb.visfat) && lb.visfat <= 9 ? 'nella norma' : 'alto', isNum(lb.visfat) ? (lb.visfat <= 9 ? 'good' : 'warn') : '') + stat('Ossa', fmt(lb.bone, 1), 'kg', '', '')));
     v.appendChild(comp);
+    { const bc = bodyCard(); if (bc) v.appendChild(bc); }
     const an = analysis();
     if (an.weight) { const up = an.weight.perMonth > 0, flat = Math.abs(an.weight.perMonth) < .2;
       v.appendChild(h('section', 'card', noteHTML({ s: flat ? 'good' : up ? 'warn' : 'good', i: up ? 'up' : 'down', t: flat ? '<strong>Peso stabile</strong> negli ultimi 6 mesi.' : `<strong>Peso ${up ? 'in aumento' : 'in calo'}</strong> di circa <span class="num">${fmt(Math.abs(an.weight.perMonth), 1)}</span> kg al mese negli ultimi 6 mesi.`, tip: `Stima robusta agli sbalzi su ${an.weight.n} pesate.` }))); }
@@ -1142,6 +1400,7 @@
         <div class="grid2" style="margin-top:14px">${stat('Temperatura', fmt(rm.temp, 1), '°C', 'per dormire 17-20', tempState(rm.temp))}${stat('Umidità', fmt(rm.rh), '%', 'ideale 40-60', rhState(rm.rh))}</div>`;
       v.appendChild(c);
     }
+    { const wc = weatherCard(); if (wc) v.appendChild(wc); }
     if (hb) v.appendChild(h('section', 'card', `<div class="chead"><span class="eyebrow"><i></i>Seconda stanza</span></div><div class="grid3">${stat('Temperatura', fmt(hb.temp, 1), '°C', 'Hub 2', '')}${stat('Umidità', fmt(hb.rh), '%', '', rhState(hb.rh))}${stat('Luce', fmt(hb.light), '/20', '', '')}</div>`));
     const rec = DATA.recent || [];
     if (rec.length) {
@@ -1251,7 +1510,9 @@
 
   // avvio: segnala al motore che l'app è stata aperta (versione e ora, per la diagnosi)
   setTimeout(setBadge, 400);
-  try { if (window.google && google.script && google.script.run) google.script.run.withFailureHandler(() => {}).ritmoSaveCheckin({ ping: true, release: RELEASE, ref: REF, view: (location.hash || '#oggi').slice(1), w: window.innerWidth }); } catch (e) {}
+  try { if (window.google && google.script && google.script.run) google.script.run.withFailureHandler(() => {}).ritmoSaveCheckin({ ping: true, release: RELEASE, ref: REF, view: (location.hash || '#oggi').slice(1), w: window.innerWidth, url: document.referrer || '' }); } catch (e) {}
+  importDiary();
+  weatherFallback();
   const start = (location.hash || '').replace('#', '');
   go(TABS.some(t => t[0] === start) || start === 'insight' ? start : 'oggi');
   }

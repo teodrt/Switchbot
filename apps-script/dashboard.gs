@@ -25,27 +25,124 @@ function nData_() {
   const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
   if (!id) throw new Error('Proprietà dello script mancante: SHEET_ID');
   const ss = SpreadsheetApp.openById(id);
+  // Il foglio può trasformare il testo in date ("2026-11-18") o in orari ("23:11"): qui tutto torna testo,
+  // così nessuna riga e nessun orario viene scartato più avanti.
   const fmt = v => (v instanceof Date) ? Utilities.formatDate(v, N_TZ, 'yyyy-MM-dd HH:mm') : v;
-  const vals = sh => sh ? sh.getDataRange().getValues().map(r => [fmt(r[0])].concat(r.slice(1))) : [];
-  const out = nBuild_(vals(ss.getSheets()[0]), vals(ss.getSheetByName('Garmin')),
-    vals(ss.getSheetByName('Renpho')), Utilities.formatDate(new Date(), N_TZ, 'yyyy-MM-dd HH:mm'));
-  out.activities = nActivities_(vals(ss.getSheetByName('Attivita')));
-  out.mood = nMood_(vals(ss.getSheetByName(N_MOOD_TAB)));
-  out.settings = nSettings_();
+  const cell = v => !(v instanceof Date) ? v : v.getFullYear() < 1900 ? Utilities.formatDate(v, N_TZ, 'HH:mm') : Utilities.formatDate(v, N_TZ, 'yyyy-MM-dd');
+  const vals = sh => sh ? sh.getDataRange().getValues().map(r => [fmt(r[0])].concat(r.slice(1).map(cell))) : [];
+  const S = { sb: vals(ss.getSheets()[0]) };
+  ['Garmin', 'Renpho', 'Attivita', N_MOOD_TAB, 'Calendario', 'Meteo'].forEach(n => { S[n] = vals(ss.getSheetByName(n)); });
+  const out = nAssemble_(S, Utilities.formatDate(new Date(), N_TZ, 'yyyy-MM-dd HH:mm'), nSettings_());
   try { out.engine = typeof eStatus_ === 'function' ? eStatus_() : null; } catch (e) { out.engine = null; }
   return out;
 }
 
+/**
+ * Funzione pura: righe di tutte le schede -> DATA per l'app. La usano sia la web app (nData_) sia
+ * l'anteprima live (tools/live-preview.py), così vedono sempre gli stessi dati.
+ * S = { sb, Garmin, Renpho, Attivita, Umore, Calendario, Meteo } (righe con intestazione).
+ */
+function nAssemble_(S, now, settings) {
+  const out = nBuild_(S.sb || [], S.Garmin || [], S.Renpho || [], now);
+  out.activities = nActivities_(S.Attivita || []);
+  out.mood = nMood_(S[N_MOOD_TAB] || []);
+  nAway_(out, settings);
+  out.settings = settings || {};
+  out.calendar = nCal_(S.Calendario || []);
+  out.weather = nMeteo_(S.Meteo || []);
+  out.bedWindow = nBedWindow_(out.nights);
+  return out;
+}
+
+/**
+ * Notti fuori casa: l'aria della camera non è la tua notte, quindi non entra nei calcoli.
+ * - casella "Fuori casa" (via) del check-in: confermata;
+ * - camera vuota (CO2 ferma al livello dell'aria esterna tutta la notte, nEmptyRoom_): tolta anche senza casella,
+ *   con away_auto, così l'app chiede conferma. "No, ero a casa" la salva in APP_SETTINGS.home e la notte torna a contare.
+ */
+function nAway_(out, settings) {
+  const tagged = {}, home = {};
+  (out.mood || []).forEach(m => { if ((m.tags || []).indexOf('via') >= 0) tagged[m.date] = true; });
+  ((settings && settings.home) || []).forEach(d => { home[d] = true; });
+  (out.nights || []).forEach(n => {
+    if (tagged[n.date]) { n.away = true; n.air = null; }
+    else if (!home[n.date] && nEmptyRoom_(n.air)) { n.away = true; n.away_auto = true; n.empty_co2 = n.air.co2_avg; n.air_auto = n.air; n.air = null; }
+    if (n.away && out.nightSeries) delete out.nightSeries[n.date];
+  });
+  out.nights = (out.nights || []).filter(n => n.score !== undefined || n.air || n.away);
+}
+
+// Camera vuota: con qualcuno che dorme la CO2 sale sempre sopra l'aria esterna (~420 ppm), anche a finestre aperte
+// (notti a casa con due finestre aperte: media 500-600, massimo 700). Ferma sotto 460 per tutta la notte = nessuno.
+const N_EMPTY_CO2 = 460;
+function nEmptyRoom_(a) { return !!(a && a.n >= 24 && typeof a.co2_max === 'number' && a.co2_max > 0 && a.co2_max <= N_EMPTY_CO2); }
+
+/** Scheda Calendario -> { 'yyyy-MM-dd': { fisio, sera, last, n } } (giorno dell'impegno). */
+function nCal_(rows) {
+  const out = {};
+  if (rows.length < 2) return out;
+  const h = {}; rows[0].forEach((n, i) => { h[String(n).trim()] = i; });
+  rows.slice(1).forEach(r => {
+    const d = String(r[h.date] || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    out[d] = { fisio: +r[h.fisio] === 1, sera: +r[h.sera] === 1, last: String(r[h.fine_ultimo] || '').slice(0, 5), n: +r[h.eventi] || 0 };
+  });
+  return out;
+}
+
+/** Scheda Meteo -> { 'yyyy-MM-dd' (risveglio): { t, rh, p, dp, tmax } }. */
+function nMeteo_(rows) {
+  const out = {};
+  if (rows.length < 2) return out;
+  const h = {}; rows[0].forEach((n, i) => { h[String(n).trim()] = i; });
+  const num = v => typeof v === 'number' && isFinite(v) ? v : (typeof v === 'string' && v.trim() !== '' && isFinite(+v.replace(',', '.')) ? +v.replace(',', '.') : null);
+  rows.slice(1).forEach(r => {
+    const d = String(r[h.date] || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    out[d] = { t: num(r[h.t_notte]), rh: num(r[h.rh_notte]), p: num(r[h.p_notte]), dp: num(r[h.dp24]), tmax: num(r[h.t_max]) };
+  });
+  return out;
+}
+
+/**
+ * La tua ora ideale per addormentarti: tra il 25° e il 75° percentile dell'ora delle tue notti migliori
+ * (terzo più alto per sleep score, ultime 90 notti, almeno 14), larga tra 30 e 90 minuti, arrotondata a 5.
+ * Con lo score medio delle notti dentro e fuori, e la serie di notti di fila dentro la finestra.
+ */
+function nBedWindow_(nights) {
+  const bm = s => { if (!/^\d{2}:\d{2}$/.test(s || '')) return null; const m = +s.slice(0, 2) * 60 + +s.slice(3, 5); return m >= 720 ? m - 1440 : m; };
+  const all = (nights || []).filter(n => typeof n.score === 'number' && bm(n.bed_start) !== null).slice(-90);
+  if (all.length < 14) return null;
+  const top = all.slice().sort((a, b) => b.score - a.score).slice(0, Math.max(5, Math.round(all.length / 3)));
+  const q = (a, p) => { const s = a.slice().sort((x, y) => x - y), i = (s.length - 1) * p, lo = Math.floor(i); return s[lo] + (s[Math.ceil(i)] - s[lo]) * (i - lo); };
+  const tb = top.map(n => bm(n.bed_start)), med = q(tb, .5);
+  let a = q(tb, .25), b = q(tb, .75);
+  if (b - a < 30) { a = med - 15; b = med + 15; }
+  if (b - a > 90) { a = med - 45; b = med + 45; }
+  a = Math.round(a / 5) * 5; b = Math.round(b / 5) * 5;
+  const inside = n => { const m = bm(n.bed_start); return m >= a && m <= b; };
+  const mean = xs => xs.length ? Math.round(xs.reduce((s, x) => s + x, 0) / xs.length * 10) / 10 : null;
+  const ins = all.filter(inside), outs = all.filter(n => !inside(n));
+  let streak = 0; for (let i = all.length - 1; i >= 0 && inside(all[i]); i--) streak++;
+  const clock = m => { const x = ((m % 1440) + 1440) % 1440; return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'); };
+  return { from: clock(a), to: clock(b), fromMin: a, toMin: b, nTop: top.length, nAll: all.length,
+    inAvg: mean(ins.map(n => n.score)), outAvg: mean(outs.map(n => n.score)), inN: ins.length, outN: outs.length, streak: streak,
+    last: all.slice(-7).map(n => ({ date: n.date, bed: n.bed_start, ok: inside(n) })) };
+}
+
 const N_MOOD_TAB = 'Umore';
 const N_MOOD_HEADER = ['date', 'time', 'energy', 'mood', 'pain', 'note', 'tags'];
-const N_TAGS = ['fisio', 'antidolorifico', 'alcol', 'caffe', 'cena', 'finestra'];   // caselle del check-in (ieri e stanotte)
+const N_TAGS = ['fisio', 'antidolorifico', 'alcol', 'caffe', 'cena', 'finestra', 'ufficio', 'te', 'via'];   // caselle del check-in (ieri e stanotte)
 const N_EXPS = ['temp', 'co2', 'bed', 'caffe'];
 const N_FEATURES = ['recovery', 'tonight'];   // parti dell'app che si possono nascondere   // esperimenti di 7 notti che l'app sa misurare
 
 /** Impostazioni dell'utente salvate dall'app (es. data dell'operazione): proprietà APP_SETTINGS, mai nel repo. */
 function nSettings_() {
-  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('APP_SETTINGS') || '{}'); } catch (e) { return {}; }
+  let st = {};
+  try { st = JSON.parse(PropertiesService.getScriptProperties().getProperty('APP_SETTINGS') || '{}'); } catch (e) { st = {}; }
+  return st;
 }
+// Ramo p2: nessuna data dell'operazione né città nel codice. Si scelgono dall'app (APP_SETTINGS).
 
 /** Attività sportive (scheda "Attivita"): [data, ora, tipo, nome, minuti, km, FC media, FC max, kcal, TE aerobico, TE anaerobico, carico, VO2max]. */
 function nActivities_(rows) {
@@ -68,8 +165,10 @@ function nMood_(rows) {
   const h = {}; rows[0].forEach((n, i) => { h[String(n).trim()] = i; });
   const str = v => (v instanceof Date) ? Utilities.formatDate(v, N_TZ, 'yyyy-MM-dd') : String(v || '');
   const num = v => (typeof v === 'number' && isFinite(v)) ? v : null;
-  return rows.slice(1).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(str(r[h.date]))).map(r => ({
-    date: str(r[h.date]), time: String(r[h.time] || ''), energy: num(r[h.energy]), mood: num(r[h.mood]),
+  // La data può arrivare come testo "yyyy-MM-dd", come "yyyy-MM-dd HH:mm" (cella diventata data e formattata
+  // da nData_) o come Date: si guarda solo il giorno, così nessun check-in viene scartato.
+  return rows.slice(1).filter(r => /^\d{4}-\d{2}-\d{2}/.test(str(r[h.date]))).map(r => ({
+    date: str(r[h.date]).slice(0, 10), time: String(r[h.time] || ''), energy: num(r[h.energy]), mood: num(r[h.mood]),
     pain: num(r[h.pain]), note: String(r[h.note] || '').slice(0, 280),
     tags: h.tags === undefined ? [] : String(r[h.tags] || '').split(',').map(t => t.trim()).filter(t => N_TAGS.indexOf(t) >= 0) }));
 }
@@ -84,12 +183,31 @@ function ritmoSaveCheckin(c) {
     PropertiesService.getScriptProperties().setProperty('APP_SEEN', JSON.stringify({
       at: Utilities.formatDate(new Date(), N_TZ, 'yyyy-MM-dd HH:mm'), release: String(c.release || '').slice(0, 40),
       ref: String(c.ref || '').slice(0, 12), view: String(c.view || '').slice(0, 20), w: Number(c.w) || null }));
+    // Link dell'app di questa persona (dalla pagina che la contiene), per il pulsante nelle mail.
+    const m = String(c.url || '').match(/^https:\/\/script\.google\.com\/(?:a\/[\w.-]+\/)?macros\/s\/[\w-]+\/(?:dev|exec)/);
+    if (m) PropertiesService.getScriptProperties().setProperty('APP_URL', m[0]);
     return { ok: true };
   }
   // Impostazioni dall'app (nessun dato nel foglio): data dell'operazione ed esperimenti.
   if (c && c.settings) {
     const st = nSettings_(), s = c.settings, isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
     if ('op_date' in s) { if (isDay(s.op_date)) st.op_date = s.op_date; else delete st.op_date; }
+    if (s.city) {   // città per il meteo: posizione arrotondata, poi subito lo storico delle notti
+      st.place = cxGeocode_(s.city);
+      PropertiesService.getScriptProperties().setProperty('APP_SETTINGS', JSON.stringify(st));
+      let weather = {};
+      try { cxWeatherDaily(); weather = cxWeatherMap_(); } catch (e) { weather = {}; }
+      return Object.assign({}, st, { weather: weather });
+    }
+    if (isDay(s.home_add)) st.home = (st.home || []).filter(d => d !== s.home_add).concat([s.home_add]).slice(-60);   // "ero a casa"
+    if (s.weather_raw && st.place) {   // meteo scaricato dall'app (ripiego quando Open-Meteo rifiuta lo script)
+      const j = s.weather_raw, h = j && j.hourly, ok = k => Array.isArray(h && h[k]) && h[k].length === h.time.length && h[k].every(v => v === null || typeof v === 'number');
+      if (!h || !Array.isArray(h.time) || h.time.length > 24 * 100 || !h.time.every(t => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(t)) ||
+        !['temperature_2m', 'relative_humidity_2m', 'surface_pressure'].every(ok)) return { weather: null };
+      const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+      cxWrite_(ss, CX_MET_TAB, CX_MET_HEADER, cxMeteoRows_({ hourly: h }, Utilities.formatDate(new Date(), N_TZ, "yyyy-MM-dd'T'HH:mm")), 1);
+      return { weather: cxWeatherMap_() };
+    }
     if ('hide' in s) st.hide = (s.hide || []).filter(x => N_FEATURES.indexOf(x) >= 0);   // riquadri che la persona non vuole vedere
     if (s.exp_start && N_EXPS.indexOf(s.exp_start.id) >= 0 && isDay(s.exp_start.start))
       st.exps = (st.exps || []).filter(e => e.start !== s.exp_start.start).concat([{ id: s.exp_start.id, start: s.exp_start.start }]).slice(-12);
@@ -172,6 +290,16 @@ function nBuild_(sbRows, gRows, rRows, now) {
       rhr: gv(r, 'rhr'), bb_wake: gv(r, 'bb_wake'), stress: gv(r, 'stress_avg'), steps: gv(r, 'steps')
     };
   }
+
+  // Passi e stress del giorno sono parziali finché il giorno non è finito e Garmin non l'ha riletto: la riga di oggi
+  // (arriva al mattino) e quella di ieri se la riga di oggi non è ancora arrivata. Si tolgono dai calcoli.
+  const todayG = now.slice(0, 10);
+  Object.keys(garmin).forEach(d => {
+    if (d >= todayG || (d === prevDay(todayG) && !garmin[todayG])) {
+      const g = garmin[d];
+      if (g.steps !== null || g.stress !== null) { g.day_partial = true; g.steps_so_far = g.steps; g.steps = null; g.stress = null; }
+    }
+  });
 
   // Finestra di sonno della notte che finisce il giorno d: orari Garmin, altrimenti 23:00-07:30.
   const windowOf = d => {
@@ -259,20 +387,37 @@ function nBuild_(sbRows, gRows, rRows, now) {
 }
 
 /**
- * Promemoria del check-in (dal pianificatore, alle 12): una mail breve se oggi manca il check-in.
- * Restituisce true se ha mandato la mail.
+ * Promemoria del check-in, appena sveglio: il pianificatore lo prova dalle 7 ogni 10 minuti. Manda la mail quando
+ * Garmin ha importato la notte appena passata (cioè dopo il risveglio e la sincronizzazione dell'orologio), oppure
+ * alle 12 se la notte non arriva. Una mail al giorno al massimo, e niente se il check-in è già fatto.
+ * Il link è quello della propria app: RITMO_URL se impostata, altrimenti APP_URL salvata dall'app all'apertura.
  */
 function nCheckinReminder() {
   const p = PropertiesService.getScriptProperties();
+  const today = Utilities.formatDate(new Date(), N_TZ, 'yyyy-MM-dd'), hm = Utilities.formatDate(new Date(), N_TZ, 'HH:mm');
+  if (p.getProperty('REMINDER_DAY') === today) return false;
   const ss = SpreadsheetApp.openById(p.getProperty('SHEET_ID'));
   const sh = ss.getSheetByName(N_MOOD_TAB);
-  const today = Utilities.formatDate(new Date(), N_TZ, 'yyyy-MM-dd');
-  if (sh && eKeys_(sh).indexOf(today) >= 0) return false;
-  const url = p.getProperty('RITMO_URL') || '';
-  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), subject: 'Ritmo · come ti senti oggi?', name: 'Ritmo',
+  if (sh && eKeys_(sh).indexOf(today) >= 0) { p.setProperty('REMINDER_DAY', today); return false; }
+  let night = null;
+  try {
+    const g = ss.getSheetByName('Garmin');
+    const i = g ? eKeys_(g).indexOf(today) : -1;
+    if (i >= 0) { const r = g.getRange(i + 2, 1, 1, 10).getValues()[0]; if (r[1] !== '' && r[1] !== null) night = { score: r[1], h: r[2], end: r[9] instanceof Date ? Utilities.formatDate(r[9], N_TZ, 'HH:mm') : String(r[9] || '') }; }
+  } catch (e) { night = null; }
+  if (!night && hm < '12:00') return false;   // non ancora sveglio (o orologio non sincronizzato): si riprova
+  const url = p.getProperty('RITMO_URL') || p.getProperty('APP_URL') || '';
+  const hrs = typeof night?.h === 'number' ? Math.floor(night.h) + 'h ' + String(Math.round((night.h % 1) * 60)).padStart(2, '0') : '';
+  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), subject: 'Ritmo · buongiorno, com\'è andata?', name: 'Ritmo',
     htmlBody: '<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:15px;color:#1d2433">' +
-      '<p>Non hai ancora fatto il check-in di oggi: energia, umore, dolore e se ieri hai fatto fisio.</p>' +
-      '<p>Bastano 10 secondi e ogni giorno in più aiuta Ritmo a capire cosa ti fa dormire e recuperare meglio.</p>' +
-      (url ? '<p><a href="' + url + '" style="display:inline-block;background:#ff6a2b;color:#fff;text-decoration:none;padding:11px 20px;border-radius:12px;font-weight:600">Apri Ritmo</a></p>' : '<p>Apri Ritmo dal tuo link.</p>') + '</div>' });
+      (night ? '<p>Buongiorno. Stanotte: sleep score <b>' + night.score + '</b>' + (hrs ? ', <b>' + hrs + '</b> di sonno' : '') + (night.end ? ', sveglia alle ' + night.end : '') + '.</p>' : '') +
+      '<p>Fai il check-in di oggi: energia, umore, dolore e cosa hai fatto ieri. Bastano 10 secondi.</p>' +
+      (url ? '<p><a href="' + url + '" style="display:inline-block;background:#ff6a2b;color:#fff;text-decoration:none;padding:12px 22px;border-radius:12px;font-weight:600">Apri Ritmo e fai il check-in</a></p>' : '<p>Apri Ritmo dal tuo link.</p>') + '</div>' });
+  p.setProperty('REMINDER_DAY', today);
   return true;
+}
+
+/** Per il pianificatore: il promemoria di oggi è chiuso (mandato o non necessario). */
+function nReminderDone_() {
+  return PropertiesService.getScriptProperties().getProperty('REMINDER_DAY') === Utilities.formatDate(new Date(), N_TZ, 'yyyy-MM-dd');
 }

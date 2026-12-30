@@ -82,8 +82,27 @@ function wkBuild_(D, today) {
   const getters = { score: n => n.score, sleep_h: n => n.sleep_h, bed: n => bed(n.bed_start), hrv: n => n.hrv, rhr: n => n.rhr, bb: n => n.bb_wake, stress: n => n.stress, steps: n => n.steps };
   const moves = M.filter(m => isNum(m.delta) && m.better !== 0 && getters[m.k]).map(m => { const s = sd(getters[m.k]); return s ? Object.assign({ z: m.delta / s }, m) : null; })
     .filter(m => m && Math.abs(m.z) >= 0.5).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 3);
+  // Contesto: cosa è stato diverso dal solito (check-in e notti fuori casa), contro la media delle 4 settimane prima.
+  const realCi = mood.filter(m => isNum(m.energy) || isNum(m.mood) || (m.tags || []).some(t => t !== 'via')).length;   // check-in veri, non solo note di viaggio
+  const tagN = (list, t) => list.filter(m => (m.tags || []).indexOf(t) >= 0).length;
+  const context = [['ufficio', 'giorni in ufficio'], ['via', 'notti fuori casa'], ['fisio', 'sedute di fisio'], ['antidolorifico', 'giorni con antidolorifico'],
+    ['alcol', 'sere con alcol'], ['caffe', 'caffè dopo le 15']].map(x => {
+    const n = x[0] === 'via' ? cur.filter(v => v.away).length : tagN(mood, x[0]);
+    const was = x[0] === 'via' ? prev.filter(v => v.away).length / 4 : moodPrev.length ? tagN(moodPrev, x[0]) / 4 : null;
+    return { t: x[0], label: x[1], n: n, was: was };
+  }).filter(x => (x.t === 'via' || realCi >= 3) && (x.n > 0 || (isNum(x.was) && x.was >= 0.5)));   // con meno di 3 check-in uno 0 non vuol dire niente
+  // Un consiglio solo: il primo problema che i dati mostrano, in quest'ordine.
+  const f1 = v => (Math.round(v * 10) / 10).toFixed(1).replace('.', ','), mk = k => M.find(m => m.k === k);
+  const office = tagN(mood, 'ufficio'), hrvM = mk('hrv'), hrvMove = moves.find(m => m.k === 'hrv'), bedM = mk('bed'), tempM = mk('temp');
+  let advice;
+  if (co2High >= 2) advice = { t: 'Più aria in camera di notte', why: co2High + ' notti con la CO2 sopra 1000 ppm per più di un\'ora. Socchiudi un po\' di più la finestra o lascia aperta la porta.' };
+  else if (isNum(tempM.now) && tempM.now > 20.5) advice = { t: 'Camera più fresca', why: 'Di notte la camera è stata in media a ' + f1(tempM.now) + ' °C. Sotto i 20 °C di solito il sonno profondo aumenta: abbassa il riscaldamento la sera.' };
+  else if (isNum(bedM.delta) && bedM.delta >= 30) advice = { t: 'Torna al tuo orario', why: 'Ti sei addormentato in media ' + Math.round(bedM.delta) + ' minuti più tardi delle 4 settimane prima.' + (D.bedWindow ? ' La finestra delle tue notti migliori è ' + D.bedWindow.from + '-' + D.bedWindow.to + '.' : '') };
+  else if (hrvMove && hrvMove.delta < 0) advice = { t: 'Recupero sotto il solito', why: 'HRV media ' + Math.round(hrvM.now) + ' ms contro ' + Math.round(hrvM.was) + ' nelle 4 settimane prima.' + (office >= 2 ? ' Con ' + office + ' giorni in ufficio: nelle sere dopo, a letto presto e cena leggera.' : ' Sere tranquille e orario regolare aiutano a risalire.') };
+  else if (isNum(feel.pain) && isNum(feel.painWas) && feel.pain - feel.painWas >= 1) advice = { t: 'Il dolore è salito', why: 'Media ' + f1(feel.pain) + '/10 contro ' + f1(feel.painWas) + ' prima. Segnalalo alla prossima fisio.' };
+  else advice = { t: 'Continua così', why: 'Nessun segnale da correggere questa settimana: tieni le abitudini di adesso.' };
   const dl = n => { const d = fd(n); return +d.slice(8, 10) + ' ' + WK_MESI[+d.slice(5, 7) - 1]; };
-  return { label: dl(start) + ' - ' + dl(end), start: fd(start), end: fd(end), nights: cur.length, metrics: M, best: best, worst: worst,
+  return { context: context, advice: advice, label: dl(start) + ' - ' + dl(end), start: fd(start), end: fd(end), nights: cur.length, metrics: M, best: best, worst: worst,
     co2High: co2High, airNights: cur.filter(n => n.air).length, sport: sport, weight: weight, feel: feel, moves: moves };
 }
 
@@ -113,7 +132,10 @@ function wkHtml_(w, url) {
     '<div style="font-size:12px;letter-spacing:.12em;text-transform:uppercase;opacity:.75">Ritmo · settimana</div>' +
     '<div style="font-size:26px;font-weight:700;margin:6px 0 4px">' + w.label + '</div>' +
     '<div style="opacity:.8;font-size:14px">' + w.nights + ' notti registrate' + (w.airNights ? ', ' + w.airNights + ' con i dati della camera' : '') + '</div></div>';
-  if (moves) h += card('Cosa è cambiato', moves);
+  h += card('Il consiglio della settimana', '<p style="margin:0;font-size:16px;font-weight:700;color:#1b2340">' + wkEsc_(w.advice.t) + '</p><p style="margin:6px 0 0;font-size:14px;color:#3b4560">' + wkEsc_(w.advice.why) + '</p>');
+  const ctx = (w.context || []).map(x => '<b>' + x.n + '</b> ' + x.label + (isNum(x.was) ? ' <span style="color:#6b7593">(di solito ' + f(x.was, x.was % 1 ? 1 : 0) + ')</span>' : '')).join(' · ');
+  const ctxP = ctx ? '<p style="margin:0 0 8px;font-size:14px;color:#1b2340">' + ctx + '.' + ((w.context || []).some(x => x.t === 'via' && x.n) ? ' L\'aria della camera delle notti fuori casa non conta.' : '') + '</p>' : '';
+  if (moves || ctxP) h += card('Cosa è cambiato', ctxP + moves);
   h += card('Sonno e recupero', '<table style="width:100%;border-collapse:collapse;font-size:14px">' + w.metrics.slice(0, 7).map(row).join('') + '</table>' +
     (w.best ? '<p style="margin:12px 0 0;font-size:13px;color:#3b4560">Notte migliore: <b>' + dname(w.best.date) + '</b> (' + w.best.score + ') · peggiore: <b>' + dname(w.worst.date) + '</b> (' + w.worst.score + ')</p>' : ''));
   h += card('Casa', '<table style="width:100%;border-collapse:collapse;font-size:14px">' + w.metrics.slice(8).map(row).join('') + '</table>' +
@@ -133,3 +155,59 @@ function wkHtml_(w, url) {
 
 function wkEsc_(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function wkDay_(d) { const g = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'][new Date(d + 'T12:00:00Z').getUTCDay()]; return g + ' ' + (+d.slice(8, 10)) + '/' + (+d.slice(5, 7)); }
+
+// ===== Mail della sera (21:30): aria della camera adesso, cosa fare prima di dormire, ora ideale, esperimento =====
+const WK_EXPS = {
+  temp: { t: 'Camera sotto i 20 °C', how: 'abbassa il riscaldamento o arieggia: la camera deve restare sotto i 20 °C.' },
+  co2: { t: 'Aria fresca: CO2 sotto 800', how: 'socchiudi la finestra o la porta: la CO2 media della notte deve restare sotto 800 ppm.' },
+  bed: { t: 'A dormire entro le 23', how: 'spegni la luce in tempo per addormentarti entro le 23:00.' },
+  caffe: { t: 'Niente caffè dopo le 15', how: 'ultimo caffè entro le 15; se sgarri, segnalo nel check-in di domattina.' }
+};
+
+function wkEvening() {
+  const p = PropertiesService.getScriptProperties();
+  const ss = SpreadsheetApp.openById(p.getProperty('SHEET_ID'));
+  const last = eAirRows_(ss, 2).pop();
+  const night = eAirNightStats_(ss);
+  const D = nData_();
+  const today = Utilities.formatDate(new Date(), WK_TZ, 'yyyy-MM-dd');
+  const e = ((D.settings && D.settings.exps) || []).filter(x => !x.stop).pop();
+  let exp = null;
+  if (e && WK_EXPS[e.id]) {
+    const k = Math.round((Date.parse(today) - Date.parse(e.start)) / 86400000) + 1;
+    if (k >= 1 && k <= 7) exp = { t: WK_EXPS[e.id].t, how: WK_EXPS[e.id].how, k: k };
+  }
+  const w = wkEveningBuild_({ room: last ? { ts: last[0], t: last[1], rh: last[2], co2: last[3] } : null, out: cxOutsideNow_(),
+    night: night.n ? night : null, bw: D.bedWindow, exp: exp, url: p.getProperty('RITMO_URL') || p.getProperty('APP_URL') || '' });
+  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), subject: w.subject, htmlBody: w.html, name: 'Ritmo' });
+}
+
+/** Funzione pura: dati della sera -> { subject, html, fix (cose da sistemare in camera), all (tutti i consigli) }. */
+function wkEveningBuild_(x) {
+  const f1 = v => String(Math.round(v * 10) / 10).replace('.', ',');
+  const dur = m => m < 60 ? m + ' minuti' : Math.floor(m / 60) + (Math.floor(m / 60) === 1 ? ' ora' : ' ore') + (m % 60 ? ' e ' + (m % 60) + ' minuti' : '');
+  const r = x.room, o = x.out, fix = [], more = [];
+  if (!r) fix.push('Nessuna lettura recente dalla camera: controlla che il sensore sia acceso e vicino all\'Hub 2.');
+  else {
+    if (r.t > 20) fix.push('Camera a ' + f1(r.t) + ' °C: abbassa il riscaldamento di 1-2 gradi (per dormire l\'ideale è 17-20 °C).');
+    else if (r.t < 16) fix.push('Camera a ' + f1(r.t) + ' °C: un po\' fredda, alza leggermente il riscaldamento.');
+    if (r.co2 > 800) fix.push('CO2 a ' + r.co2 + ' ppm: arieggia 10 minuti' + (o && typeof o.t === 'number' ? ' (fuori ci sono ' + f1(o.t) + ' °C)' : '') + '.');
+    if (r.rh > 60) fix.push('Umidità al ' + r.rh + ' %: arieggia qualche minuto.');
+    else if (r.rh < 40) fix.push('Umidità al ' + r.rh + ' %: aria secca, una bacinella d\'acqua vicino al termosifone aiuta.');
+  }
+  if (x.night && x.night.over1000 >= 60) fix.push('Stanotte la CO2 è rimasta sopra 1000 ppm per ' + dur(x.night.over1000) + ': se puoi, dormi con la finestra o la porta socchiusa.');
+  if (x.bw) more.push('Prova ad addormentarti tra le ' + x.bw.from + ' e le ' + x.bw.to + ': è la finestra delle tue notti migliori' +
+    (x.bw.streak ? ' (sei a ' + x.bw.streak + (x.bw.streak === 1 ? ' notte' : ' notti') + ' di fila dentro)' : '') + '.');
+  if (x.exp) more.push('Esperimento "' + x.exp.t + '", notte ' + x.exp.k + ' di 7: ' + x.exp.how);
+  const all = fix.concat(more);
+  const subject = 'Ritmo · stasera: ' + (fix.length ? fix.length + (fix.length === 1 ? ' cosa da sistemare' : ' cose da sistemare') : 'camera a posto');
+  const head = r ? 'Camera alle ' + String(r.ts).slice(11, 16) + ': <b>' + f1(r.t) + ' °C</b> · <b>' + r.rh + ' %</b> · CO2 <b>' + r.co2 + ' ppm</b>' +
+    (o && typeof o.t === 'number' ? ' · fuori ' + f1(o.t) + ' °C' : '') : '';
+  const html = '<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:15px;color:#1d2433;max-width:560px">' +
+    (head ? '<p style="margin:0 0 12px">' + head + '</p>' : '') +
+    (fix.length ? '' : '<p style="margin:0 0 10px">La camera è a posto per dormire.</p>') +
+    (all.length ? '<ul style="margin:0 0 14px;padding-left:20px">' + all.map(t => '<li style="margin:0 0 8px">' + t + '</li>').join('') + '</ul>' : '') +
+    (x.url ? '<p><a href="' + x.url + '" style="display:inline-block;background:#3d6bff;color:#fff;text-decoration:none;padding:11px 20px;border-radius:12px;font-weight:600">Apri Ritmo</a></p>' : '') +
+    '<p style="font-size:12px;color:#8a93ab">Mail della sera di Ritmo, alle 21:30 con i dati del sensore in quel momento.</p></div>';
+  return { subject: subject, html: html, fix: fix, all: all };
+}
